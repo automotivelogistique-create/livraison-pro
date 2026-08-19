@@ -151,6 +151,15 @@ const TYPE_MAP = { session: 'session', article: 'article', client: 'client', exp
 const app = express();
 app.use(express.json({ limit: '20mb' }));
 
+// --- CORS (OBLIGATOIRE : l'APK Capacitor appelle l'API depuis le téléphone en cross-origin) ---
+app.use((req, res, next) => {
+  res.header('Access-Control-Allow-Origin', '*');
+  res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+  res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Authorization');
+  if (req.method === 'OPTIONS') return res.sendStatus(204);
+  next();
+});
+
 // En mode Docker, le frontend est servi par Nginx (SERVE_STATIC=0).
 // En mode standalone (PC), on sert dist/ directement.
 const SERVE_STATIC = process.env.SERVE_STATIC !== '0';
