@@ -1,0 +1,86 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: pointagepro-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${PGUSER}
+      POSTGRES_PASSWORD: ${PGPASSWORD}
+      POSTGRES_DB: ${PGDATABASE}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PGUSER} -d ${PGDATABASE}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - pointagepro-net
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: pointagepro-backend
+    restart: unless-stopped
+    environment:
+      SERVE_STATIC: "0"
+      PORT: "3025"
+      PGHOST: db
+      PGPORT: "5432"
+      PGUSER: ${PGUSER}
+      PGPASSWORD: ${PGPASSWORD}
+      PGDATABASE: ${PGDATABASE}
+    depends_on:
+      db:
+        condition: service_healthy
+    expose:
+      - "3025"
+    ports:
+      - "3025:3025"
+    networks:
+      - pointagepro-net
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    container_name: pointagepro-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "${FRONTEND_PORT}:8080"
+    networks:
+      - pointagepro-net
+
+  backup:
+    build:
+      context: .
+      dockerfile: backup.Dockerfile
+    container_name: pointagepro-backup
+    restart: unless-stopped
+    environment:
+      BACKUP_INTERVAL: "${BACKUP_INTERVAL}"
+      BACKUP_KEEP: "${BACKUP_KEEP}"
+      PGHOST: db
+      PGPORT: "5432"
+      PGUSER: ${PGUSER}
+      PGPASSWORD: ${PGPASSWORD}
+      PGDATABASE: ${PGDATABASE}
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - backups:/backups
+    networks:
+      - pointagepro-net
+
+volumes:
+  pgdata:
+  backups:
+
+networks:
+  pointagepro-net:
+    driver: bridge
