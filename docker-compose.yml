@@ -58,7 +58,7 @@ services:
   backup:
     build:
       context: .
-      dockerfile: backup.Dockerfile
+      dockerfile: backup/Dockerfile
     container_name: pointagepro-backup
     restart: unless-stopped
     environment:

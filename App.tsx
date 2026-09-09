@@ -1,8 +1,42 @@
 import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
-import { ArrowLeft, Printer, Scan, Wifi, WifiOff } from 'lucide-react';
+import { ArrowLeft, Printer, FileText, FileSpreadsheet, Menu, ChevronDown, LogOut, List, ScanLine, History } from 'lucide-react';
 import { Printer as CapPrinter } from '@capgo/capacitor-printer';
+import { Haptics, ImpactStyle } from '@capacitor/haptics';
+import { jsPDF } from 'jspdf';
+import * as XLSX from 'xlsx';
+
+// Une étiquette peut être scannée plusieurs fois d'affilée avec des données identiques :
+// chaque scan doit produire un colis distinct. Le compteur garantit des IDs uniques même
+// pour des scans dans la même milliseconde (aucun doublon fusionné par identifiant).
+let scanIdCounter = 0;
+const nextScanId = (): string => `${Date.now()}-${(scanIdCounter++).toString(36)}`;
+
+// Feedback haptique + sonore sur scan autorisé et stocké
+const triggerScanFeedback = async () => {
+  try {
+    // Vibration (haptics)
+    await Haptics.impact({ style: ImpactStyle.Medium });
+    // Bip sonore via Web Audio API (simple beep)
+    const ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
+    const oscillator = ctx.createOscillator();
+    const gainNode = ctx.createGain();
+    oscillator.connect(gainNode);
+    gainNode.connect(ctx.destination);
+    oscillator.type = 'sine';
+    oscillator.frequency.value = 880; // La5
+    gainNode.gain.value = 0.3;
+    oscillator.start();
+    gainNode.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.15);
+    oscillator.stop(ctx.currentTime + 0.15);
+  } catch {
+    // Silencieux si haptics/audio non dispo (web, navigateur sans permission)
+  }
+};
+
 import { BarcodeScanner } from './components/BarcodeScanner';
 import { ReconciliationTable } from './components/ReconciliationTable';
+import { ManualAddModal } from './components/ManualAddModal';
+import { HistoryModal } from './components/HistoryModal';
 import { StatsCards } from './components/StatsCards';
 import { SessionList } from './components/SessionList';
 import { ArticleWindow } from './components/ArticleWindow';
@@ -13,15 +47,22 @@ import { getSessionStatus, SESSION_STATUS_META, loadSessions, saveSessions } fro
 import { loadArticles, saveArticles, getArticleByCode } from './services/articles';
 import { loadClients, saveClients } from './services/clients';
 import { loadExpediteurs, saveExpediteurs } from './services/expediteurs';
-import { computeColisGroups, ColisGroup } from './services/colis';
+import { computeColisGroups } from './services/colis';
+import { QuickSyncModal } from './components/QuickSyncModal';
 import {
   getServerUrl,
   setServerUrl,
   isSyncEnabled,
   setSyncEnabled,
   pullState,
-  pushDelta,
   subscribeSSE,
+  enqueuePush,
+  addSessionPrunes,
+  flushNow,
+  setPushContext,
+  autoDetectServerUrl,
+  SyncState,
+  setupCapacitorAppStateListener,
 } from './services/sync';
 import {
   ensureDefaultAdmin,
@@ -30,17 +71,83 @@ import {
   setCurrentUser,
 } from './services/auth';
 import { LoginScreen } from './components/LoginScreen';
+import { AppLayout, PpNav } from './components/AppLayout';
+import { downloadInvoiceTemplate } from './components/DownloadInvoiceTemplate';
+import { getCompanyName } from './services/settings';
 import { SettingsWindow } from './components/SettingsWindow';
+import { MobileHomeScreen } from './components/MobileHomeScreen';
+import { BottomNavBar } from './components/BottomNavBar';
+import { can } from './services/permissions';
 
-type View = 'LIST' | 'SESSION';
+type View = 'HOME' | 'SESSION_LIST' | 'SCAN_LIST' | 'SESSION';
 
 const ALL_PALETTES = 'TOUTES';
 
+const isNativeApp = (): boolean => !!(window as any).Capacitor?.isNativePlatform?.();
+
+// Détection mobile : Capacitor (APK) ou écran < 768px
+const useIsMobile = () => {
+  const [isMobile, setIsMobile] = useState<boolean>(() => isNativeApp() || (typeof window !== 'undefined' && window.innerWidth < 768));
+  useEffect(() => {
+    const onResize = () => setIsMobile(isNativeApp() || window.innerWidth < 768);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  return isMobile;
+};
+
+// Fusion déterministe de deux états de session (local d'abord, distant ensuite) :
+//  - scannedItems : union par id (ordre local conservé, éléments distants ajoutés à la fin)
+//  - invoiceItems : union par id
+//  - colis        : fusion par clé (local prioritaire par clé)
+//  - _pruneScanIds / _pruneInvoiceIds : suppressions propagées par le serveur ;
+//    un élément supprimé ailleurs ne réapparaît pas chez les autres clients.
+const mergeSessionData = (
+  local: { invoiceItems: InvoiceItem[]; scannedItems: ScannedItem[]; colis?: Record<string, ColisGroupLine[]> },
+  remote: { invoiceItems?: InvoiceItem[]; scannedItems?: ScannedItem[]; colis?: Record<string, ColisGroupLine[]>; _pruneScanIds?: string[]; _pruneInvoiceIds?: string[] }
+) => {
+  const pruneScans = new Set(remote._pruneScanIds || []);
+  const pruneInvs = new Set(remote._pruneInvoiceIds || []);
+  const scanMap = new Map<string, ScannedItem>();
+  local.scannedItems.forEach((s) => {
+    if (!pruneScans.has(s.id)) scanMap.set(s.id, s);
+  });
+  (remote.scannedItems || []).forEach((s) => {
+    if (!pruneScans.has(s.id) && !scanMap.has(s.id)) scanMap.set(s.id, s);
+  });
+  const invMap = new Map<string, InvoiceItem>();
+  local.invoiceItems.forEach((i) => {
+    if (!pruneInvs.has(i.id)) invMap.set(i.id, i);
+  });
+  (remote.invoiceItems || []).forEach((i) => {
+    if (!pruneInvs.has(i.id) && !invMap.has(i.id)) invMap.set(i.id, i);
+  });
+  return {
+    invoiceItems: Array.from(invMap.values()),
+    scannedItems: Array.from(scanMap.values()),
+    colis: { ...(remote.colis || {}), ...(local.colis || {}) },
+  };
+};
+
+// Fusion d'une liste d'entités par id (locale d'abord, distante ensuite)
+const mergeById = <T extends { id: string }>(local: T[], remote?: T[]): T[] => {
+  if (!remote || remote.length === 0) return local;
+  const map = new Map<string, T>();
+  remote.forEach((x) => map.set(x.id, x));
+  local.forEach((x) => {
+    if (!map.has(x.id)) map.set(x.id, x);
+  });
+  return Array.from(map.values());
+};
+
 function App() {
-  const [view, setView] = useState<View>('LIST');
+  const isMobile = useIsMobile();
+  const [view, setView] = useState<View>('HOME');
   const [sessions, setSessions] = useState<DeliverySession[]>(loadSessions);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [currentPalette, setCurrentPalette] = useState<string>('');
+  const [manualFormOpen, setManualFormOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [invoiceItems, setInvoiceItems] = useState<InvoiceItem[]>([]);
   const [scannedItems, setScannedItems] = useState<ScannedItem[]>([]);
   const [articles, setArticles] = useState<Article[]>(loadArticles);
@@ -71,17 +178,60 @@ function App() {
     ensureDefaultAdmin();
     return getCurrentUser();
   });
-  const [showSettings, setShowSettings] = useState<boolean>(false);
+const [showSettings, setShowSettings] = useState<boolean>(false);
+  const [showAdminMenu, setShowAdminMenu] = useState<boolean>(false);
+  const adminMenuRef = useRef<HTMLDivElement>(null);
+  const [showSyncModal, setShowSyncModal] = useState<boolean>(false);
+  const [newSessionSignal, setNewSessionSignal] = useState<number>(0);
+
+  // Fermer le menu admin au clic à l'extérieur
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (adminMenuRef.current && !adminMenuRef.current.contains(e.target as Node)) {
+        setShowAdminMenu(false);
+      }
+    };
+    if (showAdminMenu) {
+      document.addEventListener('mousedown', handleClickOutside);
+    }
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [showAdminMenu]);
 
   // -- SYNCHRONISATION SERVEUR --
-  // IMPORTANT: on sépare l'URL "saisie" (draft) de l'URL "active" (appliquée).
-  // Avant ce fix, l'URL était mise à jour à CHAQUE frappe, ce qui redéclenchait
-  // SSE + pull à chaque caractère tapé dans l'IP -> freeze perçu.
   const [serverUrl, setServerUrlState] = useState<string>(() => getServerUrl());
   const [serverDraft, setServerDraft] = useState<string>(() => getServerUrl());
   const [syncEnabled, setSyncEnabledState] = useState<boolean>(() => isSyncEnabled());
   const [syncConnected, setSyncConnected] = useState<boolean>(false);
-  const pushTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [lastSyncAt, setLastSyncAt] = useState<number | null>(null);
+
+  // Autodétection de l'IP du serveur au premier lancement si aucune IP n'est configurée
+  useEffect(() => {
+    if (!serverUrl) {
+      autoDetectServerUrl().then((detected) => {
+        if (detected) {
+          applyServerUrl(detected);
+          toggleSync(true);
+        }
+      });
+    }
+  }, []);
+  // Identifiant unique de ce client (anti-écho SSE + suivi côté serveur)
+  const clientIdRef = useRef<string>(() => {
+    try {
+      let id = localStorage.getItem('pointagepro_client_id');
+      if (!id) {
+        id = `client-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+        localStorage.setItem('pointagepro_client_id', id);
+      }
+      return id;
+    } catch {
+      return `client-${Date.now()}`;
+    }
+  });
+  // Marqueur « l'utilisateur vient de modifier la session active » → push temps réel
+  const viewDirtyRef = useRef(false);
+  const activeSessionIdRef = useRef<string | null>(null);
+  const mirrorPendingRef = useRef(false);
 
   // Applique l'URL saisie (bouton "Enregistrer") -> ne redéclenche SSE qu'ici
   const applyServerUrl = (url: string) => {
@@ -111,19 +261,45 @@ function App() {
     setCurrentUserState(null);
   };
 
-  // Pull initial au montage si synchro activée
+  // Fusionne un état distant dans l'état local (jamais de perte locale)
+  const applyRemoteState = useCallback((remote: SyncState) => {
+    if (!remote) return;
+    setSessions(prev => {
+      const merged = [...prev];
+      (remote.sessions || []).forEach((rs) => {
+        const idx = merged.findIndex((s) => s.id === rs.id);
+        if (idx >= 0) {
+          const local = merged[idx];
+          const pair = mergeSessionData(local, rs);
+          merged[idx] = {
+            ...local,
+            ...rs,
+            invoiceItems: pair.invoiceItems,
+            scannedItems: pair.scannedItems,
+            colis: pair.colis,
+          };
+        } else {
+          merged.push(rs);
+        }
+      });
+      saveSessions(merged);
+      return merged;
+    });
+    setArticles(prev => mergeById(prev, remote.articles));
+    setClients(prev => mergeById(prev, remote.clients));
+    setExpediteurs(prev => mergeById(prev, remote.expediteurs));
+  }, []);
+
+  // Pull initial au montage si synchro activée (puis renvoi des push en attente)
   useEffect(() => {
     if (!syncEnabled || !serverUrl) return;
+    setPushContext(serverUrl, clientIdRef.current);
     (async () => {
+      flushNow();
       const remote = await pullState(serverUrl);
-      if (remote) {
-        if (remote.sessions?.length) setSessions(remote.sessions);
-        if (remote.articles?.length) setArticles(remote.articles);
-        if (remote.clients?.length) setClients(remote.clients);
-        if (remote.expediteurs?.length) setExpediteurs(remote.expediteurs);
-      }
+      if (remote) applyRemoteState(remote);
     })();
-  }, [syncEnabled, serverUrl]);
+  }, [syncEnabled, serverUrl, applyRemoteState]);
 
   // SSE temps réel
   useEffect(() => {
@@ -134,57 +310,127 @@ function App() {
     const unsub = subscribeSSE(
       serverUrl,
       (data) => {
-        // Reçoit un delta du serveur → met à jour l'état local
         const { type, payload } = data;
+        // Mettre à jour le timestamp de dernière synchro à chaque événement reçu
+        if (type === 'session' || type === 'session-deleted' || type === 'article' || type === 'client' || type === 'expediteur' || type === 'article-deleted' || type === 'client-deleted' || type === 'expediteur-deleted' || type === 'full') {
+          setLastSyncAt(Date.now());
+        }
         if (type === 'session' && payload) {
-          setSessions((prev) => {
+          setSessions(prev => {
             const idx = prev.findIndex((s) => s.id === payload.id);
-            const next = idx >= 0 ? prev.map((s) => (s.id === payload.id ? { ...s, ...payload } : s)) : [...prev, payload];
+            if (idx < 0) {
+              const next = [payload, ...prev];
+              saveSessions(next);
+              return next;
+            }
+            const local = prev[idx];
+            const pair = mergeSessionData(local, payload);
+            const merged = {
+              ...local,
+              ...payload,
+              invoiceItems: pair.invoiceItems,
+              scannedItems: pair.scannedItems,
+              colis: pair.colis,
+            };
+            const next = prev.map((s) => (s.id === payload.id ? merged : s));
             saveSessions(next);
+            // L'écran de la session ouverte se rafraîchit en temps réel
+            if (activeSessionIdRef.current === payload.id) {
+              mirrorPendingRef.current = true;
+            }
             return next;
           });
         } else if (type === 'session-deleted' && payload) {
-          setSessions((prev) => prev.filter((s) => s.id !== payload.id));
+          setSessions(prev => {
+            const next = prev.filter((s) => s.id !== payload.id);
+            saveSessions(next);
+            return next;
+          });
+          if (activeSessionIdRef.current === payload.id) {
+            setView('LIST');
+            setActiveSessionId(null);
+          }
         } else if (type === 'article' && payload) {
-          setArticles((prev) => {
-            const idx = prev.findIndex((a) => a.id === payload.id);
-            return idx >= 0 ? prev.map((a) => (a.id === payload.id ? { ...a, ...payload } : a)) : [...prev, payload];
-          });
+          setArticles((prev) => mergeById(prev, [payload]));
         } else if (type === 'client' && payload) {
-          setClients((prev) => {
-            const idx = prev.findIndex((c) => c.id === payload.id);
-            return idx >= 0 ? prev.map((c) => (c.id === payload.id ? { ...c, ...payload } : c)) : [...prev, payload];
-          });
+          setClients((prev) => mergeById(prev, [payload]));
         } else if (type === 'expediteur' && payload) {
-          setExpediteurs((prev) => {
-            const idx = prev.findIndex((e) => e.id === payload.id);
-            return idx >= 0 ? prev.map((e) => (e.id === payload.id ? { ...e, ...payload } : e)) : [...prev, payload];
-          });
+          setExpediteurs((prev) => mergeById(prev, [payload]));
+        } else if (type === 'article-deleted' && payload) {
+          setArticles(prev => { const next = prev.filter(a => a.id !== payload.id); saveArticles(next); return next; });
+        } else if (type === 'client-deleted' && payload) {
+          setClients(prev => { const next = prev.filter(c => c.id !== payload.id); saveClients(next); return next; });
+        } else if (type === 'expediteur-deleted' && payload) {
+          setExpediteurs(prev => { const next = prev.filter(e => e.id !== payload.id); saveExpediteurs(next); return next; });
         } else if (type === 'full' && payload) {
-          if (payload.sessions) setSessions(payload.sessions);
-          if (payload.articles) setArticles(payload.articles);
-          if (payload.clients) setClients(payload.clients);
-          if (payload.expediteurs) setExpediteurs(payload.expediteurs);
+          applyRemoteState(payload);
         }
       },
-      (connected) => setSyncConnected(connected)
+      {
+        clientId: clientIdRef.current,
+        onStatus: (connected) => setSyncConnected(connected),
+        onReconnect: () => {
+          // Au rétablissement de la connexion : renvoyer les données en attente
+          // puis re-pull pour réconcilier l'état.
+          flushNow().then(async () => {
+            const remote = await pullState(serverUrl);
+            if (remote) applyRemoteState(remote);
+          });
+        },
+        onResume: () => {
+          // Reprise depuis foreground (Capacitor) : flush + re-pull immédiat
+          flushNow().then(async () => {
+            const remote = await pullState(serverUrl);
+            if (remote) applyRemoteState(remote);
+          });
+        },
+      }
     );
     return unsub;
-  }, [syncEnabled, serverUrl]);
+  }, [syncEnabled, serverUrl, applyRemoteState]);
 
-  // Push différé (debounce) vers le serveur
+  // Miroir : copie les données distantes fusionnées dans l'écran de session actif
+  useEffect(() => {
+    if (!mirrorPendingRef.current) return;
+    mirrorPendingRef.current = false;
+    const s = sessions.find((x) => x.id === activeSessionId);
+    if (!s) return;
+    setInvoiceItems(s.invoiceItems);
+    setScannedItems(s.scannedItems);
+    setColisMap(s.colis || {});
+  }, [sessions, activeSessionId]);
+
+  // Push temps réel : toute modification de la session active (scan, édition,
+  // colisage…) est persistée localement ET poussée immédiatement au serveur.
+  useEffect(() => {
+    if (!syncEnabled || !serverUrl || !activeSessionId) return;
+    if (!viewDirtyRef.current) return;
+    viewDirtyRef.current = false;
+    const session = sessions.find((s) => s.id === activeSessionId);
+    if (!session) return;
+    const updated = { ...session, invoiceItems, scannedItems, colis: colisMap };
+    const next = sessions.map((s) => (s.id === activeSessionId ? updated : s));
+    saveSessions(next);
+    setSessions(next);
+    enqueuePush('session', updated, serverUrl, clientIdRef.current);
+  }, [syncEnabled, serverUrl, activeSessionId, invoiceItems, scannedItems, colisMap, sessions]);
+
+  // Push vers le serveur via la file séquentielle (aucune perte même en rafale)
   const schedulePush = useCallback(
-    (type: 'session' | 'article' | 'client' | 'expediteur', payload: any) => {
+    (type: 'session' | 'article' | 'client' | 'expediteur' | 'session-deleted' | 'article-deleted' | 'client-deleted' | 'expediteur-deleted', payload: any) => {
       if (!syncEnabled || !serverUrl) return;
-      if (pushTimer.current) clearTimeout(pushTimer.current);
-      pushTimer.current = setTimeout(() => {
-        pushDelta(serverUrl, type, payload);
-      }, 500);
+      enqueuePush(type, payload, serverUrl, clientIdRef.current);
     },
     [syncEnabled, serverUrl]
   );
 
   const activeSession = sessions.find(s => s.id === activeSessionId) || null;
+
+  // Ref miroir de l'id actif (accessible dans les callbacks SSE sans dépendance)
+  useEffect(() => {
+    activeSessionIdRef.current = activeSessionId;
+    if (!activeSessionId) viewDirtyRef.current = false;
+  }, [activeSessionId]);
 
   // -- SESSIONS: CRUD avec persistance locale --
   const handleAddSession = (data: { client: string; date: string; expediteurId: string; invoiceNumber: string; prepareBy: string; paletteCount?: number; invoiceItems: InvoiceItem[] }) => {
@@ -233,7 +479,7 @@ function App() {
     setSessions(prev => {
       const next = prev.filter(s => s.id !== id);
       saveSessions(next);
-      schedulePush('session-deleted' as any, { id });
+      schedulePush('session-deleted', { id });
       return next;
     });
     if (activeSessionId === id) {
@@ -243,6 +489,7 @@ function App() {
   };
 
   const handleCloseSession = (id: string) => {
+    viewDirtyRef.current = false;
     setSessions(prev => {
       const next = prev.map(s =>
         s.id === id
@@ -250,18 +497,32 @@ function App() {
           : s
       );
       saveSessions(next);
-      const updated = next.find(s => s.id === id);
-      if (updated) schedulePush('session', updated);
       return next;
     });
+    setCurrentPalette(ALL_PALETTES);
+    const cur = sessions.find(s => s.id === id);
+    if (cur) {
+      const updated = {
+        ...cur,
+        closed: true,
+        invoiceItems,
+        scannedItems,
+        paletteId: currentPalette && currentPalette !== ALL_PALETTES ? currentPalette : undefined,
+        colis: colisMap,
+      };
+      if (syncEnabled && serverUrl) enqueuePush('session', updated, serverUrl, clientIdRef.current);
+    }
   };
 
   const handleReopenSession = (id: string) => {
     setSessions(prev => {
       const next = prev.map(s => (s.id === id ? { ...s, closed: false } : s));
       saveSessions(next);
+      const updated = next.find(s => s.id === id);
+      if (updated) schedulePush('session', updated);
       return next;
     });
+    setCurrentPalette(ALL_PALETTES);
   };
 
   const isClosed = !!activeSession?.closed;
@@ -322,6 +583,8 @@ function App() {
   const totalExpected = useMemo(() => invoiceItems.reduce((acc, curr) => acc + curr.expectedQuantity, 0), [invoiceItems]);
   const totalScanned = useMemo(() => scannedItems.reduce((acc, curr) => acc + curr.quantity, 0), [scannedItems]);
   const errorCount = useMemo(() => reconciliationData.filter(r => r.status !== 'MATCH').length, [reconciliationData]);
+  const partialCount = useMemo(() => reconciliationData.filter(r => r.status === 'PARTIAL').length, [reconciliationData]);
+  const missingCount = useMemo(() => reconciliationData.filter(r => r.status === 'MISSING').length, [reconciliationData]);
   const distinctPalettes = useMemo(() => new Set(scannedItems.map(i => i.paletteId)).size, [scannedItems]);
 
   // -- LOGIC: Palettes définies pour la session (PAL-001 … PAL-0NN) --
@@ -344,60 +607,103 @@ function App() {
   }, [scannedItems]);
 
   // -- LOGIC: Colis de la palette à imprimer (scannés + modifications manuelles synchronisées) --
+  // Une LIGNE PAR COLIS : chaque étiquette scannée (même code/quantité/ordre identiques sur
+  // la même palette) et chaque colis saisi manuellement apparaît individuellement.
+  // Tous les types de codes sont conservés tels quels (aucune conversion) :
+  //  - codes présents dans le catalogue articles : désignation + poids
+  //  - codes non référencés (article non étiqueté / code d'un autre type) : affichés quand même, poids '—'
   // Les lignes de colisage manuelles sont prises en compte dans tous les états :
   //  - sans palette : appliquées à toutes les palettes (anciennes saisies)
   //  - avec palette : appliquées uniquement à la palette imprimée
   //  - ajoutées pour un code/ordre sans étiquette scannée dans la palette : ajoutées quand même
-  const colisGroupsForPalette = useCallback((paletteId: string) => {
-    const base = computeColisGroups(scannedItems.filter(s => s.paletteId === paletteId));
+  const colisDetailForPalette = useCallback((paletteId: string): { cableCode: string; orderNumber: string; qty: number }[] => {
+    const base = scannedItems.filter(s => s.paletteId === paletteId);
     const manualByKey = new Map<string, ColisGroupLine[]>();
     Object.entries(colisMap).forEach(([key, lines]: [string, ColisGroupLine[]]) => {
       const applicable = lines.filter(l => !l.palette || l.palette === paletteId);
       if (applicable.length > 0) manualByKey.set(key, applicable);
     });
-    const replaced = new Set<string>();
-    const result: ColisGroup[] = base.flatMap(g => {
-      const key = `${g.cableCode}-${g.orderNumber}`;
-      const manual = manualByKey.get(key);
-      if (!manual || manual.length === 0) return [g];
-      replaced.add(key);
-      return manual.map(l => ({
-        cableCode: g.cableCode,
-        orderNumber: g.orderNumber,
-        qtyPerColis: l.qtyPerColis,
-        nbColis: l.nbColis,
-        totalQty: l.nbColis * l.qtyPerColis
-      }));
+    const rows: { cableCode: string; orderNumber: string; qty: number }[] = [];
+    // 1) Étiquettes scannées non remplacées par une ligne manuelle : une ligne par colis
+    base.forEach(s => {
+      const key = `${s.cableCode}-${s.orderNumber}`;
+      if (manualByKey.has(key)) return;
+      rows.push({ cableCode: s.cableCode, orderNumber: s.orderNumber, qty: s.quantity });
     });
+    // 2) Lignes manuelles (remplacées ou ajoutées) : une ligne par colis déclaré
     manualByKey.forEach((lines, key) => {
-      if (replaced.has(key)) return;
       const idx = key.indexOf('-');
       if (idx <= 0) return;
       const cableCode = key.slice(0, idx);
       const orderNumber = key.slice(idx + 1);
       lines.forEach(l => {
-        result.push({
-          cableCode,
-          orderNumber,
-          qtyPerColis: l.qtyPerColis,
-          nbColis: l.nbColis,
-          totalQty: l.nbColis * l.qtyPerColis
-        });
+        for (let i = 0; i < l.nbColis; i++) {
+          rows.push({ cableCode, orderNumber, qty: l.qtyPerColis });
+        }
       });
     });
-    return result;
+    return rows;
   }, [scannedItems, colisMap]);
 
   // -- HANDLERS --
+  // État pour la logique d'étiquettes similaires
+  const [similarScanState, setSimilarScanState] = useState<{
+    active: boolean;
+    cableCode: string;
+    orderNumber: string;
+    quantity: number;
+    confirmed: boolean; // true = utilisateur a confirmé "oui, ajouter similaire"
+    lastScanTime: number;
+  }>({
+    active: false,
+    cableCode: '',
+    orderNumber: '',
+    quantity: 0,
+    confirmed: false,
+    lastScanTime: 0,
+  });
+
+  // Debounce 3 secondes PAR ÉTIQUETTE (même cableCode + orderNumber)
+  // Étiquette différente = scan immédiat ; même étiquette = attendre 3s
+  const lastScanPerLabelRef = useRef<Map<string, number>>(new Map());
+
   const handleScan = useCallback((barcodeString: string) => {
     if (isClosed) return;
+    
+    // Parse early to get label key for debounce
+    // (format attendu: CodeCable;Quantité;NuméroOrdre)
+    const cleanForKey = barcodeString.replace(/[\r\n\t]+/g, '').trim();
+    const partsForKey = cleanForKey.split(/;\s*/);
+    let labelKey = '';
+    if (partsForKey.length >= 2 && partsForKey[0].trim()) {
+      labelKey = partsForKey[0].trim() + '|' + (partsForKey[2]?.trim() || '');
+    } else if (partsForKey.length === 1 && partsForKey[0].trim()) {
+      labelKey = partsForKey[0].trim() + '|';
+    }
+    
+    // Debounce 3 secondes PAR ÉTIQUETTE
+    const now = Date.now();
+    if (labelKey) {
+      const lastTime = lastScanPerLabelRef.current.get(labelKey) || 0;
+      if (now - lastTime < 3000) {
+        return; // Ignore scan même étiquette < 3s
+      }
+      lastScanPerLabelRef.current.set(labelKey, now);
+    }
+
+    // Bloquer si palette = "TOUTES" ou vide
+    if (!currentPalette || currentPalette === ALL_PALETTES) {
+      alert('Veuillez sélectionner une palette avant de scanner.');
+      return;
+    }
+    viewDirtyRef.current = true;
+    
     // Special case handling: if barcode contains "msamtphone" or "douchiette android"
     const lowerBarcode = barcodeString.toLowerCase();
     if (lowerBarcode.includes('msamtphone') || lowerBarcode.includes('douchiette android')) {
       // Extract parts for the special invoice model
-      // NEW FORMAT: cable;qty;order
-      let parts = barcodeString.split(';');
-      if (parts.length < 3) parts = barcodeString.split(',');
+      // NEW FORMAT: cable;qty;order  (le « ; » est le SEUL séparateur) 
+      const parts = barcodeString.split(';');
       const cable = parts[0] ? parts[0].trim() : '';
       const qtyRaw = parts.length >= 2 ? parts[1].trim().replace(/[^0-9]/g, '') : '';
       const order = parts.length >= 3 ? parts[2].trim() : '';
@@ -412,16 +718,26 @@ function App() {
       if (parts.length >= 2) {
         const quantity = parseInt(qtyRaw) || 0;
         const newItem: ScannedItem = {
-          id: Date.now().toString(),
+          id: nextScanId(),
           originalBarcode: barcodeString,
           cableCode: cable,
           quantity,
           orderNumber: order,
-          paletteId: currentPalette && currentPalette !== ALL_PALETTES ? currentPalette : 'UNK',
-          timestamp: new Date()
+          paletteId: currentPalette,
+          timestamp: new Date(now)
         };
         setScannedItems(prev => [newItem, ...prev]);
+        // Mettre à jour lastScanAt sur la session active
+        if (activeSessionId) {
+          setSessions(prev => prev.map(s => 
+            s.id === activeSessionId ? { ...s, lastScanAt: now } : s
+          ));
+        }
       }
+      // Feedback haptique + sonore (scan autorisé et stocké)
+      triggerScanFeedback();
+      // Reset similar scan state on special format
+      setSimilarScanState({ active: false, cableCode: '', orderNumber: '', quantity: 0, confirmed: false, lastScanTime: now });
       return;
     }
 
@@ -430,64 +746,174 @@ function App() {
     // (quantité en 2e position, numéro d'ordre en 3e)
     // Tolérance: on nettoie le code (retours ligne, espaces, caractères non imprimables)
     const clean = barcodeString.replace(/[\r\n\t]+/g, '').trim();
-    // Séparateurs possibles: ; , - |  (avec ou sans espaces)
-    const parts = clean.split(/[;,\-|]\s*/);
+    // Séparateurs possibles: « ; » UNIQUEMENT.
+    // ⚠ PAS le tiret "-" ni la virgule, ni le pipe "|" : les codes câbles réels
+    // contiennent des caractères spéciaux (ex. "*7283_5922-1") qui doivent être conservés
+    // intact dans le champ code. Seul « ; » sépare code, quantité et numéro d'ordre.
+    const parts = clean.split(/;\s*/);
+
+    // Extraire les infos du scan actuel
+    let scannedCableCode = '';
+    let scannedOrderNumber = '';
+    let scannedQuantity = 0;
+    let isValidFormat = false;
 
     if (parts.length >= 3 && parts[0].trim() && parts[1].trim()) {
-      // Format complet: CodeCable;Quantité;NuméroOrdre
-      const qtyRaw = parts[1].trim().replace(/[^0-9]/g, '');
-      const newItem: ScannedItem = {
-        id: Date.now().toString(),
-        originalBarcode: clean,
-        cableCode: parts[0].trim(),
-        quantity: parseInt(qtyRaw) || 0,
-        orderNumber: parts[2].trim(),
-        paletteId: currentPalette && currentPalette !== ALL_PALETTES ? currentPalette : 'UNK',
-        timestamp: new Date()
-      };
-      setScannedItems(prev => [newItem, ...prev]);
+      scannedCableCode = parts[0].trim();
+      scannedQuantity = parseInt(parts[1].trim().replace(/[^0-9]/g, '')) || 0;
+      scannedOrderNumber = parts[2].trim();
+      isValidFormat = true;
     } else if (parts.length === 2 && parts[0].trim() && parts[1].trim()) {
-      // Cas CodeCable;Quantité sans ordre -> ordre vide
-      const qtyRaw = parts[1].trim().replace(/[^0-9]/g, '');
-      const newItem: ScannedItem = {
-        id: Date.now().toString(),
-        originalBarcode: clean,
-        cableCode: parts[0].trim(),
-        quantity: parseInt(qtyRaw) || 0,
-        orderNumber: '',
-        paletteId: currentPalette && currentPalette !== ALL_PALETTES ? currentPalette : 'UNK',
-        timestamp: new Date()
-      };
-      setScannedItems(prev => [newItem, ...prev]);
+      scannedCableCode = parts[0].trim();
+      scannedQuantity = parseInt(parts[1].trim().replace(/[^0-9]/g, '')) || 0;
+      scannedOrderNumber = '';
+      isValidFormat = true;
     } else if (parts.length === 1 && parts[0].trim()) {
-      // Cas code seul -> quantité 1, ordre vide
-      const newItem: ScannedItem = {
-        id: Date.now().toString(),
-        originalBarcode: clean,
-        cableCode: parts[0].trim(),
-        quantity: 1,
-        orderNumber: '',
-        paletteId: currentPalette && currentPalette !== ALL_PALETTES ? currentPalette : 'UNK',
-        timestamp: new Date()
-      };
-      setScannedItems(prev => [newItem, ...prev]);
-    } else {
-      alert("Format de code barre invalide. Attendu: CodeCable;Quantité;NuméroOrdre");
+      scannedCableCode = parts[0].trim();
+      scannedQuantity = 1;
+      scannedOrderNumber = '';
+      isValidFormat = true;
     }
-  }, [currentPalette]);
+
+    if (!isValidFormat) {
+      alert("Format de code barre invalide. Attendu: CodeCable;Quantité;NuméroOrdre");
+      return;
+    }
+
+    // LOGIQUE ÉTIQUETTES SIMILAIRES
+    // Même étiquette = même cableCode + même orderNumber
+    const isSameLabel = similarScanState.active && 
+      similarScanState.cableCode === scannedCableCode && 
+      similarScanState.orderNumber === scannedOrderNumber;
+
+    const isDifferentLabel = similarScanState.active && 
+      (similarScanState.cableCode !== scannedCableCode || similarScanState.orderNumber !== scannedOrderNumber);
+
+    // Si étiquette DIFFÉRENTE scannée -> RÉINITIALISER l'état similaire
+    if (isDifferentLabel) {
+      setSimilarScanState({ 
+        active: true, 
+        cableCode: scannedCableCode, 
+        orderNumber: scannedOrderNumber, 
+        quantity: scannedQuantity, 
+        confirmed: false, 
+        lastScanTime: now 
+      });
+      // Continue to add this different label normally
+    }
+
+    // Si MÊME étiquette et pas encore confirmé -> demander confirmation
+    if (isSameLabel && !similarScanState.confirmed) {
+      const confirmAdd = window.confirm(
+        `Étiquette identique détectée (${scannedCableCode}${scannedOrderNumber ? ';'+scannedOrderNumber : ''}).\n` +
+        `Voulez-vous ajouter automatiquement les étiquettes similaires suivantes ?`
+      );
+      if (confirmAdd) {
+        setSimilarScanState(prev => ({ ...prev, confirmed: true }));
+        // Continue to add this scan
+      } else {
+        // User said no -> reset similar state, don't add this scan
+        setSimilarScanState({ active: false, cableCode: '', orderNumber: '', quantity: 0, confirmed: false, lastScanTime: now });
+        return;
+      }
+    }
+
+    // Si MÊME étiquette et confirmé -> ajouter SANS demander (mode similaire actif)
+    if (isSameLabel && similarScanState.confirmed) {
+      // Add automatically without prompt
+    }
+
+    // Si NOUVELLE étiquette (pas d'état actif ou reset) -> démarrer nouvel état
+    if (!similarScanState.active || isDifferentLabel) {
+      setSimilarScanState({ 
+        active: true, 
+        cableCode: scannedCableCode, 
+        orderNumber: scannedOrderNumber, 
+        quantity: scannedQuantity, 
+        confirmed: false, 
+        lastScanTime: now 
+      });
+    }
+
+    // Ajouter le scan
+    const newItem: ScannedItem = {
+      id: nextScanId(),
+      originalBarcode: clean,
+      cableCode: scannedCableCode,
+      quantity: scannedQuantity,
+      orderNumber: scannedOrderNumber,
+      paletteId: currentPalette,
+      timestamp: new Date(now)
+    };
+    setScannedItems(prev => [newItem, ...prev]);
+    
+    // Feedback haptique + sonore (scan autorisé et stocké)
+    triggerScanFeedback();
+    
+    // Mettre à jour lastScanAt sur la session active
+    if (activeSessionId) {
+      setSessions(prev => prev.map(s => 
+        s.id === activeSessionId ? { ...s, lastScanAt: now } : s
+      ));
+    }
+
+    // SYNCHRONISATION TEMPS RÉEL - broadcast SSE
+    if (activeSessionId && syncEnabled) {
+      // Déclencher une sync immédiate via l'API serveur
+      fetch(`${serverUrl}/api/sessions/${activeSessionId}/scan`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ 
+          scannedItem: newItem,
+          sessionId: activeSessionId 
+        })
+      }).catch(() => {}); // Silent fail, SSE recevra la mise à jour
+    }
+
+  }, [currentPalette, activeSessionId, isClosed, serverUrl, syncEnabled, similarScanState]);
+
+  // Supprimer un scan de l'historique (et synchroniser)
+  const handleDeleteScan = useCallback((scanId: string) => {
+    const scanToDelete = scannedItems.find(s => s.id === scanId);
+    if (!scanToDelete) return;
+    
+    viewDirtyRef.current = true;
+    // Supprimer localement
+    setScannedItems(prev => prev.filter(s => s.id !== scanId));
+    
+    // Ajouter aux prunes pour propagation serveur
+    if (activeSessionId) {
+      addSessionPrunes(activeSessionId, [scanId]);
+    }
+    
+    // Sync serveur immédiate
+    if (activeSessionId && syncEnabled) {
+      fetch(`${serverUrl}/api/sessions/${activeSessionId}/delete-scan`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scanId, sessionId: activeSessionId })
+      }).catch(() => {});
+    }
+  }, [scannedItems, activeSessionId, serverUrl, syncEnabled]);
 
   const handleEditRow = (row: ReconciliationStatus, newQuantity: number) => {
     if (isClosed) return;
+    viewDirtyRef.current = true;
+    // Suppression des anciens scans de la ligne (remplacés par la nouvelle quantité)
+    const removedIds = scannedItems
+      .filter((s) => s.cableCode === row.item.cableCode && s.orderNumber === row.item.orderNumber)
+      .map((s) => s.id);
+    if (activeSessionId) addSessionPrunes(activeSessionId, removedIds);
     setScannedItems(prev => {
       const kept = prev.filter(s => !(s.cableCode === row.item.cableCode && s.orderNumber === row.item.orderNumber));
       if (newQuantity <= 0) return kept;
       const scan: ScannedItem = {
-        id: Date.now().toString(),
+        id: nextScanId(),
         originalBarcode: `${row.item.cableCode};${newQuantity};${row.item.orderNumber}`,
         cableCode: row.item.cableCode,
         orderNumber: row.item.orderNumber,
         quantity: newQuantity,
-        paletteId: currentPalette && currentPalette !== ALL_PALETTES ? currentPalette : 'UNK',
+        paletteId: currentPalette && currentPalette !== ALL_PALETTES ? currentPalette : '',
         timestamp: new Date(),
       };
       return [scan, ...kept];
@@ -496,10 +922,18 @@ function App() {
 
   const handleDeleteRow = (row: ReconciliationStatus) => {
     if (isClosed) return;
+    viewDirtyRef.current = true;
     const isExtra = row.item.expectedQuantity === 0;
     if (isExtra) {
+      // Ligne hors-facture : suppression des scans correspondants
+      const removedIds = scannedItems
+        .filter((s) => s.cableCode === row.item.cableCode && s.orderNumber === row.item.orderNumber)
+        .map((s) => s.id);
+      if (activeSessionId) addSessionPrunes(activeSessionId, removedIds);
       setScannedItems(prev => prev.filter(s => !(s.cableCode === row.item.cableCode && s.orderNumber === row.item.orderNumber)));
     } else {
+      // Ligne de facture : suppression de la ligne (prune pour éviter la résurrection)
+      if (activeSessionId) addSessionPrunes(activeSessionId, [], [row.item.id]);
       setInvoiceItems(prev => prev.filter(inv => inv.id !== row.item.id));
     }
   };
@@ -589,13 +1023,93 @@ function App() {
     }
   };
 
+  // -- CRUD ENTITÉS : modification / suppression (persistance locale + synchro) --
+  const handleUpdateArticle = (article: Article) => {
+    setArticles(prev => {
+      const next = prev.map(a => (a.id === article.id ? article : a));
+      saveArticles(next);
+      return next;
+    });
+    schedulePush('article', article);
+  };
+
+  const handleDeleteArticle = (id: string) => {
+    setArticles(prev => {
+      const next = prev.filter(a => a.id !== id);
+      saveArticles(next);
+      return next;
+    });
+    schedulePush('article-deleted', { id });
+  };
+
+  const handleUpdateClient = (client: Client) => {
+    setClients(prev => {
+      const next = prev.map(c => (c.id === client.id ? client : c));
+      saveClients(next);
+      return next;
+    });
+    schedulePush('client', client);
+  };
+
+  const handleDeleteClient = (id: string) => {
+    setClients(prev => {
+      const next = prev.filter(c => c.id !== id);
+      saveClients(next);
+      return next;
+    });
+    schedulePush('client-deleted', { id });
+  };
+
+  const handleUpdateExpediteur = (expediteur: Expediteur) => {
+    setExpediteurs(prev => {
+      const next = prev.map(e => (e.id === expediteur.id ? expediteur : e));
+      saveExpediteurs(next);
+      return next;
+    });
+    schedulePush('expediteur', expediteur);
+  };
+
+  const handleDeleteExpediteur = (id: string) => {
+    setExpediteurs(prev => {
+      const next = prev.filter(e => e.id !== id);
+      saveExpediteurs(next);
+      return next;
+    });
+    schedulePush('expediteur-deleted', { id });
+  };
+
+  // -- AJOUT MANUEL D'ARTICLE (créé une ligne facture + un scan) --
+  const handleManualAddItem = useCallback((cableCode: string, quantity: number, orderNumber: string, paletteId: string) => {
+    if (isClosed) return;
+    viewDirtyRef.current = true;
+    const invId = `MAN-${Date.now()}-${cableCode}-${orderNumber}`;
+    setInvoiceItems(prev => {
+      if (prev.some(i => i.id === invId)) return prev;
+      return [...prev, { id: invId, cableCode, orderNumber, expectedQuantity: quantity }];
+    });
+    setScannedItems(prev => [
+      {
+        id: nextScanId(),
+        originalBarcode: `${cableCode};${quantity};${orderNumber}`,
+        cableCode,
+        orderNumber,
+        quantity,
+        paletteId: paletteId || (currentPalette && currentPalette !== ALL_PALETTES ? currentPalette : ''),
+        timestamp: new Date(),
+      },
+      ...prev,
+    ]);
+  }, [isClosed, currentPalette]);
+
   const handleUpdateColis = (key: string, lines: ColisGroupLine[]) => {
     if (isClosed) return;
+    viewDirtyRef.current = true;
     setColisMap(prev => ({ ...prev, [key]: lines }));
   };
 
   const handleAssignPalette = (key: string, qtyPerColis: number, palette: string) => {
     if (isClosed) return;
+    viewDirtyRef.current = true;
     setScannedItems(prev =>
       prev.map(s =>
         `${s.cableCode}-${s.orderNumber}` === key && s.quantity === qtyPerColis
@@ -641,54 +1155,245 @@ const handlePrintPalette = async () => {
     setActiveSessionId(session.id);
     setInvoiceItems(session.invoiceItems);
     setScannedItems(session.scannedItems);
-    const count = session.paletteCount || Math.max(1, new Set(session.scannedItems.map(s => s.paletteId)).size);
-    const list = Array.from({ length: count }, (_, i) => `PAL-${String(i + 1).padStart(3, '0')}`);
-    setCurrentPalette(session.paletteId && list.includes(session.paletteId) ? session.paletteId : list[0] || '');
     setColisMap(session.colis || {});
+    setCurrentPalette(ALL_PALETTES);
     setView('SESSION');
   };
 
   const backToList = () => {
     if (activeSessionId) {
-      setSessions(prev => prev.map(s =>
-        s.id === activeSessionId
-          ? { ...s, invoiceItems, scannedItems, paletteId: currentPalette && currentPalette !== ALL_PALETTES ? currentPalette : undefined, colis: colisMap }
-          : s
-      ));
+      // Persiste et pousse la session avant de quitter l'écran (aucun scan perdu)
+      const cur = sessions.find((s) => s.id === activeSessionId);
+      if (cur) {
+        const updated = {
+          ...cur,
+          invoiceItems,
+          scannedItems,
+          paletteId: currentPalette && currentPalette !== ALL_PALETTES ? currentPalette : undefined,
+          colis: colisMap,
+        };
+        const next = sessions.map((s) => (s.id === activeSessionId ? updated : s));
+        saveSessions(next);
+        setSessions(next);
+        viewDirtyRef.current = false;
+        if (syncEnabled && serverUrl) enqueuePush('session', updated, serverUrl, clientIdRef.current);
+      }
     }
-    setView('LIST');
+    setView('SESSION_LIST');
     setActiveSessionId(null);
+  };
+
+  // -- NAVIGATION MOBILE (écran d'accueil + barre du bas) --
+
+  // Bouton « Retour » : ferme sessions/modales et revient au menu principal (HOME)
+  const handleMenuReturn = useCallback(() => {
+    if (view === 'SESSION') backToList();
+    setShowSettings(false);
+    setShowSyncModal(false);
+    setShowArticles(false);
+    setShowClients(false);
+    setShowExpediteurs(false);
+    setHistoryOpen(false);
+    setActiveSessionId(null);
+    setView('HOME');
+  }, [view, backToList]);
+
+  const goHome = () => {
+    if (view === 'SESSION') backToList();
+    setShowSettings(false);
+    setView('HOME');
+  };
+
+  const goSessions = () => {
+    if (view === 'SESSION') backToList();
+    setShowSettings(false);
+    setView('SESSION_LIST');
+  };
+
+  const goScanList = () => {
+    if (view === 'SESSION') backToList();
+    setShowSettings(false);
+    setView('SCAN_LIST');
+  };
+
+  // Ouvre la dernière session avec activité de scan (depuis menu Home ou barre Scan)
+  const openScanFromMenu = () => {
+    if (activeSessionId) {
+      setView('SESSION');
+    } else {
+      const sessionWithLastScan = sessions
+        .filter(s => s.lastScanAt && s.lastScanAt > 0)
+        .sort((a, b) => (b.lastScanAt || 0) - (a.lastScanAt || 0))[0];
+      if (sessionWithLastScan) {
+        setActiveSessionId(sessionWithLastScan.id);
+        setView('SESSION');
+      } else {
+        goSessions();
+        alert('Ouvrez une session de livraison pour scanner (aucune session avec activité de scan).');
+      }
+    }
+  };
+
+  const handleLockSession = () => {
+    if (view !== 'SESSION' || !activeSession) {
+      alert('Ouvrez d\'abord une session pour la clôturer.');
+      return;
+    }
+    if (confirm(`Clôturer la session de livraison de ${activeSession.client} ?`)) {
+      handleCloseSession(activeSession.id);
+    }
   };
 
   if (!currentUser) {
     return <LoginScreen onLogin={handleLogin} />;
   }
 
-  if (view === 'LIST') {
+  if (isMobile && view === 'HOME') {
     return (
       <>
-        <SessionList
-          sessions={sessions}
-          onOpenSession={openSession}
-          onOpenArticles={() => setShowArticles(true)}
-          onOpenClients={() => setShowClients(true)}
-          onOpenExpediteurs={() => setShowExpediteurs(true)}
-          articleCount={articles.length}
-          clientCount={clients.length}
-          expediteurCount={expediteurs.length}
-          clients={clients}
-          expediteurs={expediteurs}
-          onAddSession={handleAddSession}
-          onUpdateSession={handleUpdateSession}
-          onDeleteSession={handleDeleteSession}
-          onCloseSession={handleCloseSession}
-          onReopenSession={handleReopenSession}
+        <MobileHomeScreen
+          onOpenScanner={openScanFromMenu}
+          onOpenSessions={goSessions}
+          onOpenHistory={() => setHistoryOpen(true)}
+          onLogout={handleLogout}
         />
+        <BottomNavBar
+          active="HOME"
+          onHome={goHome}
+          onSessions={goSessions}
+          onScan={openScanFromMenu}
+        />
+        {showSettings && (
+          <SettingsWindow
+            serverUrl={serverUrl}
+            syncEnabled={syncEnabled}
+            syncConnected={syncConnected}
+            onSaveServer={applyServerUrl}
+            onToggleSync={toggleSync}
+            onPullNow={async () => {
+              const remote = await pullState(serverUrl);
+              if (remote) {
+                applyRemoteState(remote);
+                alert('Données tirées du serveur ✓');
+              } else {
+                alert('Impossible de joindre le serveur');
+              }
+            }}
+            onClose={() => setShowSettings(false)}
+          />
+        )}
+      </>
+    );
+  }
+
+  // SESSION_LIST : liste de toutes les sessions (mobile + desktop)
+  if (view === 'SESSION_LIST') {
+const sessionListView = (
+            <SessionList
+              sessions={sessions}
+              onOpenSession={openSession}
+              onOpenArticles={() => setShowArticles(true)}
+              onOpenClients={() => setShowClients(true)}
+              onOpenExpediteurs={() => setShowExpediteurs(true)}
+              onOpenSyncModal={() => setShowSyncModal(true)}
+              onOpenSettings={() => setShowSettings(true)}
+              onLogout={handleLogout}
+              currentUser={currentUser}
+              serverUrl={serverUrl}
+              syncEnabled={syncEnabled}
+              syncConnected={syncConnected}
+              lastSyncAt={lastSyncAt}
+              articleCount={articles.length}
+              clientCount={clients.length}
+              expediteurCount={expediteurs.length}
+              clients={clients}
+              expediteurs={expediteurs}
+              canEditSession={can(currentUser, 'EDIT_SESSION')}
+              canDeleteSession={can(currentUser, 'DELETE_SESSION')}
+              onAddSession={handleAddSession}
+              onUpdateSession={handleUpdateSession}
+              onDeleteSession={handleDeleteSession}
+              onCloseSession={handleCloseSession}
+              onReopenSession={handleReopenSession}
+              onMenuReturn={handleMenuReturn}
+              formSignal={newSessionSignal}
+            />
+          );
+
+          const homeSessionListView = (
+            <SessionList
+              sessions={sessions}
+              onOpenSession={openSession}
+              onOpenArticles={() => setShowArticles(true)}
+              onOpenClients={() => setShowClients(true)}
+              onOpenExpediteurs={() => setShowExpediteurs(true)}
+              onOpenSyncModal={() => setShowSyncModal(true)}
+              onOpenSettings={() => setShowSettings(true)}
+              onLogout={handleLogout}
+              currentUser={currentUser}
+              serverUrl={serverUrl}
+              syncEnabled={syncEnabled}
+              syncConnected={syncConnected}
+              lastSyncAt={lastSyncAt}
+              articleCount={articles.length}
+              clientCount={clients.length}
+              expediteurCount={expediteurs.length}
+              clients={clients}
+              expediteurs={expediteurs}
+              canEditSession={can(currentUser, 'EDIT_SESSION')}
+              canDeleteSession={can(currentUser, 'DELETE_SESSION')}
+              onAddSession={handleAddSession}
+              onUpdateSession={handleUpdateSession}
+              onDeleteSession={handleDeleteSession}
+              onCloseSession={handleCloseSession}
+              onReopenSession={handleReopenSession}
+              onMenuReturn={handleMenuReturn}
+              formSignal={newSessionSignal}
+            />
+          );
+
+    const modals = (
+      <>
+        {showSyncModal && (
+          <QuickSyncModal
+            serverUrl={serverUrl}
+            syncEnabled={syncEnabled}
+            syncConnected={syncConnected}
+            onSave={(url, enabled) => {
+              applyServerUrl(url);
+              toggleSync(enabled);
+            }}
+            onClose={() => setShowSyncModal(false)}
+          />
+        )}
+        {showSettings && (
+          <SettingsWindow
+            serverUrl={serverUrl}
+            syncEnabled={syncEnabled}
+            syncConnected={syncConnected}
+            onSaveServer={applyServerUrl}
+            onToggleSync={toggleSync}
+            onPullNow={async () => {
+              const remote = await pullState(serverUrl);
+              if (remote) {
+                applyRemoteState(remote);
+                alert('Données tirées du serveur ✓');
+              } else {
+                alert('Impossible de joindre le serveur');
+              }
+            }}
+            onClose={() => setShowSettings(false)}
+          />
+        )}
         {showArticles && (
           <ArticleWindow
             articles={articles}
             onAdd={handleAddArticle}
             onImport={handleImportArticles}
+            onUpdate={handleUpdateArticle}
+            onDelete={handleDeleteArticle}
+            canEdit={can(currentUser, 'EDIT_ENTITY')}
+            canDelete={can(currentUser, 'DELETE_ENTITY')}
             onClose={() => setShowArticles(false)}
           />
         )}
@@ -697,6 +1402,10 @@ const handlePrintPalette = async () => {
             clients={clients}
             onAdd={handleAddClient}
             onImport={handleImportClients}
+            onUpdate={handleUpdateClient}
+            onDelete={handleDeleteClient}
+            canEdit={can(currentUser, 'EDIT_ENTITY')}
+            canDelete={can(currentUser, 'DELETE_ENTITY')}
             onClose={() => setShowClients(false)}
           />
         )}
@@ -705,15 +1414,300 @@ const handlePrintPalette = async () => {
             expediteurs={expediteurs}
             onAdd={handleAddExpediteur}
             onImport={handleImportExpediteurs}
+            onUpdate={handleUpdateExpediteur}
+            onDelete={handleDeleteExpediteur}
+            canEdit={can(currentUser, 'EDIT_ENTITY')}
+            canDelete={can(currentUser, 'DELETE_ENTITY')}
             onClose={() => setShowExpediteurs(false)}
           />
         )}
+      </>
+    );
+
+    if (isMobile) {
+      return (
+        <>
+          {sessionListView}
+          {modals}
+          <BottomNavBar
+            active="SESSION_LIST"
+            onHome={goHome}
+            onSessions={goSessions}
+            onScan={openScanFromMenu}
+          />
+        </>
+      );
+    }
+
+    return (
+      <>
+        <AppLayout
+          companyName={getCompanyName()}
+          sessionCount={sessions.length}
+          articleCount={articles.length}
+          clientCount={clients.length}
+          expediteurCount={expediteurs.length}
+          syncEnabled={syncEnabled}
+          syncConnected={syncConnected}
+          activeNav="SESSIONS"
+          onNavigate={(nav: PpNav) => {
+            if (nav === 'SESSIONS') goSessions();
+            else if (nav === 'DASHBOARD') goHome();
+            else if (nav === 'PARAMETRES') setShowSettings(true);
+            else if (nav === 'INVENTORY') setShowArticles(true);
+            else if (nav === 'REPORTS') alert('Module Rapports — bientôt disponible.');
+          }}
+          onNewScan={() => {
+            if (activeSessionId) {
+              setView('SESSION');
+              const count = activeSession?.paletteCount || Math.max(1, distinctPalettes);
+              const list = Array.from({ length: count }, (_, i) => `PAL-${String(i + 1).padStart(3, '0')}`);
+              setCurrentPalette(list[0] || 'TOUTES');
+            } else {
+              setView('SESSION_LIST');
+              setNewSessionSignal(n => n + 1);
+            }
+          }}
+          onNewSession={() => { setView('SESSION_LIST'); setNewSessionSignal(n => n + 1); }}
+          onOpenArticles={() => setShowArticles(true)}
+          onOpenClients={() => setShowClients(true)}
+          onOpenExpediteurs={() => setShowExpediteurs(true)}
+          onOpenSettings={() => setShowSettings(true)}
+          onLogout={handleLogout}
+          onDownloadTemplate={() => downloadInvoiceTemplate()}
+        >
+          {homeSessionListView}
+        </AppLayout>
+        {modals}
+      </>
+    );
+  }
+
+  // SCAN_LIST : liste des sessions non clôturées / en cours (pour scanner)
+  if (view === 'SCAN_LIST') {
+    const openSessions = sessions.filter(s => !s.closed);
+    const scanListView = (
+      <SessionList
+          sessions={openSessions}
+          onOpenSession={openSession}
+          onOpenArticles={() => setShowArticles(true)}
+          onOpenClients={() => setShowClients(true)}
+          onOpenExpediteurs={() => setShowExpediteurs(true)}
+          onOpenSyncModal={() => setShowSyncModal(true)}
+          onOpenSettings={() => setShowSettings(true)}
+          onLogout={handleLogout}
+          currentUser={currentUser}
+          serverUrl={serverUrl}
+          syncEnabled={syncEnabled}
+          syncConnected={syncConnected}
+          lastSyncAt={lastSyncAt}
+          articleCount={articles.length}
+          clientCount={clients.length}
+          expediteurCount={expediteurs.length}
+          clients={clients}
+          expediteurs={expediteurs}
+          canEditSession={can(currentUser, 'EDIT_SESSION')}
+          canDeleteSession={can(currentUser, 'DELETE_SESSION')}
+          onAddSession={handleAddSession}
+          onUpdateSession={handleUpdateSession}
+          onDeleteSession={handleDeleteSession}
+          onCloseSession={handleCloseSession}
+          onReopenSession={handleReopenSession}
+          onMenuReturn={handleMenuReturn}
+          formSignal={newSessionSignal}
+        />
+    );
+
+    const modals = (
+      <>
+        {showSyncModal && (
+          <QuickSyncModal
+            serverUrl={serverUrl}
+            syncEnabled={syncEnabled}
+            syncConnected={syncConnected}
+            onSave={(url, enabled) => {
+              applyServerUrl(url);
+              toggleSync(enabled);
+            }}
+            onClose={() => setShowSyncModal(false)}
+          />
+        )}
+        {showSettings && (
+          <SettingsWindow
+            serverUrl={serverUrl}
+            syncEnabled={syncEnabled}
+            syncConnected={syncConnected}
+            onSaveServer={applyServerUrl}
+            onToggleSync={toggleSync}
+            onPullNow={async () => {
+              const remote = await pullState(serverUrl);
+              if (remote) {
+                applyRemoteState(remote);
+                alert('Données tirées du serveur ✓');
+              } else {
+                alert('Impossible de joindre le serveur');
+              }
+            }}
+            onClose={() => setShowSettings(false)}
+          />
+        )}
+        {showArticles && (
+          <ArticleWindow
+            articles={articles}
+            onAdd={handleAddArticle}
+            onImport={handleImportArticles}
+            onUpdate={handleUpdateArticle}
+            onDelete={handleDeleteArticle}
+            canEdit={can(currentUser, 'EDIT_ENTITY')}
+            canDelete={can(currentUser, 'DELETE_ENTITY')}
+            onClose={() => setShowArticles(false)}
+          />
+        )}
+        {showClients && (
+          <ClientWindow
+            clients={clients}
+            onAdd={handleAddClient}
+            onImport={handleImportClients}
+            onUpdate={handleUpdateClient}
+            onDelete={handleDeleteClient}
+            canEdit={can(currentUser, 'EDIT_ENTITY')}
+            canDelete={can(currentUser, 'DELETE_ENTITY')}
+            onClose={() => setShowClients(false)}
+          />
+        )}
+        {showExpediteurs && (
+          <ExpediteurWindow
+            expediteurs={expediteurs}
+            onAdd={handleAddExpediteur}
+            onImport={handleImportExpediteurs}
+            onUpdate={handleUpdateExpediteur}
+            onDelete={handleDeleteExpediteur}
+            canEdit={can(currentUser, 'EDIT_ENTITY')}
+            canDelete={can(currentUser, 'DELETE_ENTITY')}
+            onClose={() => setShowExpediteurs(false)}
+          />
+        )}
+      </>
+    );
+
+    if (isMobile) {
+      return (
+        <>
+          {scanListView}
+          {modals}
+          <BottomNavBar
+            active="SCAN_LIST"
+            onHome={goHome}
+            onSessions={goSessions}
+            onScan={openScanFromMenu}
+          />
+        </>
+      );
+    }
+
+    return (
+      <>
+        <AppLayout
+          companyName={getCompanyName()}
+          sessionCount={openSessions.length}
+          articleCount={articles.length}
+          clientCount={clients.length}
+          expediteurCount={expediteurs.length}
+          syncEnabled={syncEnabled}
+          syncConnected={syncConnected}
+          activeNav="SESSIONS"
+          onNavigate={(nav: PpNav) => {
+            if (nav === 'SESSIONS') goSessions();
+            else if (nav === 'DASHBOARD') goHome();
+            else if (nav === 'PARAMETRES') setShowSettings(true);
+            else if (nav === 'INVENTORY') setShowArticles(true);
+          }}
+          onNewSession={() => { setView('SESSION_LIST'); setNewSessionSignal(n => n + 1); }}
+          onOpenArticles={() => setShowArticles(true)}
+          onOpenClients={() => setShowClients(true)}
+          onOpenExpediteurs={() => setShowExpediteurs(true)}
+          onOpenSettings={() => setShowSettings(true)}
+          onLogout={handleLogout}
+          onDownloadTemplate={() => downloadInvoiceTemplate()}
+        >
+          {scanListView}
+        </AppLayout>
+        {modals}
       </>
     );
   }
 
   const sessionStatus = activeSession ? getSessionStatus(activeSession) : null;
   const statusMeta = sessionStatus ? SESSION_STATUS_META[sessionStatus] : null;
+
+  const handleExportPdf = () => {
+    if (!activeSession) return;
+    const doc = new jsPDF({ unit: 'pt', format: 'a4' });
+    const W = doc.internal.pageSize.getWidth();
+    let y = 50;
+    doc.setFontSize(20);
+    doc.setTextColor(11, 25, 44);
+    doc.text('Pointage Pro', 40, y);
+    y += 22;
+    doc.setFontSize(11);
+    doc.setTextColor(90, 110, 140);
+    doc.text('Rapport de rapprochement — Session de livraison', 40, y);
+    y += 28;
+    doc.setFontSize(10);
+    doc.setTextColor(40, 50, 70);
+    doc.text(`Client : ${activeSession.client || '-'}`, 40, y); y += 16;
+    doc.text(`Date : ${activeSession.date || '-'}`, 40, y); y += 16;
+    doc.text(`Facture : ${activeSession.invoiceNumber || 'Sans facture'}`, 40, y); y += 16;
+    doc.text(`Statut : ${statusMeta?.label || '-'}`, 40, y); y += 26;
+
+    doc.setFontSize(12);
+    doc.setTextColor(11, 25, 44);
+    doc.text('Résumé', 40, y); y += 18;
+    doc.setFontSize(10);
+    doc.setTextColor(40, 50, 70);
+    doc.text(`Attendu : ${totalExpected}    Scanne : ${totalScanned}    Ecart : ${totalExpected - totalScanned}`, 40, y); y += 16;
+    doc.text(`Anomalies (partiel + manquant) : ${partialCount + missingCount}`, 40, y); y += 26;
+
+    doc.setFontSize(12);
+    doc.setTextColor(11, 25, 44);
+    doc.text('Lignes en anomalie', 40, y); y += 18;
+    doc.setFontSize(9);
+    doc.setTextColor(60, 70, 90);
+    const anomalies = reconciliationData.filter(r => r.status !== 'MATCH');
+    if (anomalies.length === 0) {
+      doc.text('Aucune anomalie — rapprochement conforme.', 40, y);
+    } else {
+      anomalies.forEach(r => {
+        if (y > 770) { doc.addPage(); y = 50; }
+        doc.text(
+          `${r.item.cableCode}  |  Cmd ${r.item.orderNumber}  |  Att ${r.item.expectedQuantity} / Scan ${r.scannedQuantity} / Ecart ${r.diff}  |  ${r.status}`,
+          40, y, { maxWidth: W - 80 }
+        );
+        y += 15;
+      });
+    }
+    doc.save(`Rapport_${activeSession.invoiceNumber || activeSession.id}_${new Date().toISOString().slice(0, 10)}.pdf`);
+  };
+
+  const STATUS_LABEL_LOCAL: Record<string, string> = { MATCH: 'OK', MISSING: 'Manquant', PARTIAL: 'Partiel', EXTRA: 'Surplus' };
+
+  const handleExportExcel = () => {
+    if (!activeSession) return;
+    const header = ['Statut', 'Catégorie article', "Code câble", 'N° Ordre', 'Palette numéro', 'Nb colis', 'Scanné', 'Attendu', 'Écart'];
+    const rows = reconciliationData.map(r => {
+      const article = getArticleByCode(articles, r.item.cableCode);
+      const key = `${r.item.cableCode}-${r.item.orderNumber}`;
+      const groups = colisMap[key] ?? colisByRow[key] ?? [];
+      const nbColis = groups.reduce((acc, g) => acc + g.nbColis, 0);
+      const palettes = Array.from(new Set(scannedItems.filter(s => `${s.cableCode}-${s.orderNumber}` === key && s.paletteId).map(s => s.paletteId)));
+      return [STATUS_LABEL_LOCAL[r.status] || r.status, article?.category || '', r.item.cableCode, r.item.orderNumber, palettes.join(', '), nbColis, r.scannedQuantity, r.item.expectedQuantity, r.diff];
+    });
+    const ws = XLSX.utils.aoa_to_sheet([header, ...rows]);
+    ws['!cols'] = header.map((_, i) => ({ wch: i === 0 || i === 1 || i === 4 ? 16 : 12 }));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Rapprochement');
+    XLSX.writeFile(wb, `Rapport_${activeSession.invoiceNumber || activeSession.id}_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  };
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col overflow-x-hidden">
@@ -766,26 +1760,70 @@ const handlePrintPalette = async () => {
             </button>
           </>
         )}
-        {/* Bouton Paramètres (synchro + comptes) */}
+        {syncEnabled && lastSyncAt && (
+          <span className="text-xs text-slate-500 font-mono bg-slate-100 px-2 py-1 rounded" title="Dernière synchronisation">
+            Dernière synchro : {new Date(lastSyncAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+          </span>
+        )}
         <button
-          onClick={() => setShowSettings(true)}
-          className={`px-3 min-h-[44px] rounded-lg text-white text-xs font-semibold transition-colors flex items-center gap-1.5 ${
-            syncEnabled
-              ? syncConnected
-                ? 'bg-emerald-600 hover:bg-emerald-700'
-                : 'bg-amber-500 hover:bg-amber-600'
-              : 'bg-slate-400 hover:bg-slate-500'
-          }`}
-          title={syncEnabled ? (syncConnected ? 'Paramètres (connecté)' : 'Paramètres (connexion…)') : 'Paramètres (hors ligne)'}
+          onClick={handleExportExcel}
+          className="px-3 min-h-[44px] rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors flex items-center gap-1.5"
+          title="Exporter le rapprochement en Excel"
         >
-          {syncEnabled ? (syncConnected ? <Wifi size={16} /> : <WifiOff size={16} />) : <WifiOff size={16} />}
-          <span className="hidden sm:inline">Paramètres</span>
+          <FileSpreadsheet size={16} /> Excel
+        </button>
+        <button
+          onClick={handleExportPdf}
+          className="px-3 min-h-[44px] rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold transition-colors flex items-center gap-1.5"
+          title="Exporter le rapport de rapprochement en PDF"
+        >
+          <FileText size={16} /> PDF
         </button>
         {currentUser && (
-          <div className="flex items-center gap-2 pl-1">
+          <div className="flex items-center gap-2 pl-1 relative">
             <span className="hidden md:inline text-xs font-semibold text-slate-600 truncate max-w-[120px]" title={currentUser.displayName}>
               {currentUser.displayName}
             </span>
+            {can(currentUser, 'MANAGE_SERVER') && (
+              <>
+                <button
+                  onClick={() => setShowAdminMenu(!showAdminMenu)}
+                  className="px-3 min-h-[44px] rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition-colors flex items-center gap-1"
+                  title="Menu administrateur"
+                >
+                  <Menu size={16} /> Menu <ChevronDown size={14} />
+                </button>
+                {showAdminMenu && (
+                  <div ref={adminMenuRef} className="absolute right-0 top-full mt-2 w-48 bg-white rounded-xl shadow-lg border border-slate-200 py-1 z-50 animate-fade-in">
+                    <button
+                      onClick={() => { setShowAdminMenu(false); setView('SESSION_LIST'); }}
+                      className="w-full px-4 py-3 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                    >
+                      <List size={16} /> Liste sessions
+                    </button>
+                    <button
+                      onClick={() => { setShowAdminMenu(false); setView('SCAN_LIST'); }}
+                      className="w-full px-4 py-3 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                    >
+                      <ScanLine size={16} /> Scan
+                    </button>
+                    <button
+                      onClick={() => { setShowAdminMenu(false); setHistoryOpen(true); }}
+                      className="w-full px-4 py-3 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                    >
+                      <History size={16} /> Historique
+                    </button>
+                    <hr className="my-1 border-slate-200" />
+                    <button
+                      onClick={() => { setShowAdminMenu(false); handleLogout(); }}
+                      className="w-full px-4 py-3 text-left text-sm font-medium text-rose-600 hover:bg-rose-50 flex items-center gap-2"
+                    >
+                      <LogOut size={16} /> Déconnexion
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
             <button
               onClick={handleLogout}
               className="px-3 min-h-[44px] rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-semibold transition-colors"
@@ -808,10 +1846,7 @@ const handlePrintPalette = async () => {
           onPullNow={async () => {
             const remote = await pullState(serverUrl);
             if (remote) {
-              if (remote.sessions?.length) setSessions(remote.sessions);
-              if (remote.articles?.length) setArticles(remote.articles);
-              if (remote.clients?.length) setClients(remote.clients);
-              if (remote.expediteurs?.length) setExpediteurs(remote.expediteurs);
+              applyRemoteState(remote);
               alert('Données tirées du serveur ✓');
             } else {
               alert('Impossible de joindre le serveur');
@@ -821,30 +1856,16 @@ const handlePrintPalette = async () => {
         />
       )}
 
-      {/* Quick Scan Toggle Button - only visible when in session view and not closed */}
-      {!isClosed && currentPalette === '' && (
-        <div className="px-4 md:px-8 py-2 bg-amber-50 border-b border-amber-200">
-          <button
-            onClick={() => {
-              const count = activeSession?.paletteCount || Math.max(1, distinctPalettes);
-              const list = Array.from({ length: count }, (_, i) => `PAL-${String(i + 1).padStart(3, '0')}`);
-              setCurrentPalette(list[0] || 'TOUTES');
-            }}
-            className="w-full md:w-auto mx-auto md:mx-0 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-sm font-semibold transition-colors flex items-center justify-center gap-2 min-h-[44px]"
-          >
-            <Scan size={18} /> Démarrer le scan (sélectionne palette par défaut)
-          </button>
-        </div>
-      )}
-
       {/* Content */}
-      <main className="flex-1 p-4 md:p-6 space-y-5 max-w-6xl mx-auto w-full pb-[calc(env(safe-area-inset-bottom)+1rem)]">
+      <main className={`flex-1 p-4 md:p-6 space-y-5 max-w-6xl mx-auto w-full ${isMobile ? 'pb-[calc(env(safe-area-inset-bottom)+76px)]' : 'pb-[calc(env(safe-area-inset-bottom)+1rem)]'}`}>
         {/* Badges */}
         <StatsCards
           totalExpected={totalExpected}
           totalScanned={totalScanned}
           errorCount={errorCount}
           paletteCount={distinctPalettes}
+          partialCount={partialCount}
+          missingCount={missingCount}
         />
 
         {/* Palette + Scanner sur la même ligne */}
@@ -873,7 +1894,7 @@ const handlePrintPalette = async () => {
             </div>
             <p className="mt-2 text-xs text-slate-500">{isClosed ? 'Session clôturée — palette verrouillée.' : 'Choisissez une palette parmi celles définies pour cette session.'}</p>
           </div>
-          <BarcodeScanner onScan={handleScan} disabled={!currentPalette || isClosed} />
+          <BarcodeScanner onScan={handleScan} disabled={!currentPalette || isClosed || !can(currentUser, 'SCAN_ARTICLES')} onManualAddClick={() => setManualFormOpen(true)} onShowHistory={() => setHistoryOpen(true)} />
         </div>
 
         {/* Détail du Rapprochement */}
@@ -884,6 +1905,7 @@ const handlePrintPalette = async () => {
           colisByRow={colisByRow}
           scannedItems={scannedItems}
           locked={isClosed}
+          canEdit={can(currentUser, 'EDIT_SESSION')}
           paletteOptions={paletteList}
           activePalette={currentPalette}
           onEditRow={handleEditRow}
@@ -892,44 +1914,33 @@ const handlePrintPalette = async () => {
           onAssignPalette={handleAssignPalette}
         />
 
-        {/* Derniers Scans */}
-        <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden flex flex-col">
-          <div className="p-4 border-b border-slate-100 bg-slate-50">
-            <h3 className="font-semibold text-slate-700">Derniers Scans</h3>
-          </div>
-          <div className="overflow-auto flex-1 p-0 custom-scrollbar">
-            {scannedItems.length === 0 ? (
-              <div className="p-8 text-center text-slate-400 text-sm">Aucun article scanné.</div>
-            ) : (
-              <ul className="divide-y divide-slate-100">
-                {scannedItems.slice(0, 10).map((item) => (
-                  <li key={item.id} className="p-3 hover:bg-slate-50 flex justify-between items-center text-sm">
-                    <div className="min-w-0">
-                      <span className="font-medium text-slate-800">{item.cableCode}</span>
-                      <span className="mx-2 text-slate-300">|</span>
-                      <span className="text-slate-500">Cmd: {item.orderNumber}</span>
-                    </div>
-                    <div className="flex items-center gap-3 flex-shrink-0">
-                      <span className="text-xs px-2 py-1 bg-indigo-50 text-indigo-700 rounded-md font-medium">x{item.quantity}</span>
-                      <span className="text-xs text-slate-400">{new Date(item.timestamp).toLocaleTimeString()}</span>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </div>
+        <ManualAddModal
+          open={manualFormOpen}
+          onClose={() => setManualFormOpen(false)}
+          onSubmit={handleManualAddItem}
+          paletteOptions={paletteList}
+          defaultPalette={currentPalette}
+        />
+
+        <HistoryModal 
+          open={historyOpen} 
+          onClose={() => setHistoryOpen(false)} 
+          onMenuReturn={handleMenuReturn} 
+          items={scannedItems} 
+          onDelete={handleDeleteScan}
+        />
       </main>
 
       {/* Zone d'impression palette — format « Liste de colisage » joint */}
       {printPalette && (() => {
-        const groups = colisGroupsForPalette(printPalette);
-        const totColis = groups.reduce((a, g) => a + g.nbColis, 0);
-        const totQty = groups.reduce((a, g) => a + g.totalQty, 0);
-        const totPoids = groups.reduce((a, g) => {
-          const article = getArticleByCode(articles, g.cableCode);
-          return a + (article ? article.weight * g.totalQty : 0);
+        const rows = colisDetailForPalette(printPalette);
+        const totColis = rows.length;
+        const totQty = rows.reduce((a, r) => a + r.qty, 0);
+        const totPoids = rows.reduce((a, r) => {
+          const article = getArticleByCode(articles, r.cableCode);
+          return a + (article ? article.weight * r.qty : 0);
         }, 0);
+        const perCodeCounter = new Map<string, number>();
         const destinataire = clients.find(c => c.name === activeSession?.client);
         const expediteur = expediteurs.find(exp => exp.id === (activeSession?.expediteurId || selectedExpediteurId)) || expediteurs[0];
         const sender = expediteur
@@ -988,8 +1999,8 @@ const handlePrintPalette = async () => {
                       <span className="block text-xs">Référence</span>
                     </th>
                     <th className={`${th} text-center`}>
-                      <span className="block font-bold text-xs uppercase">N° di colli</span>
-                      <span className="block text-xs">Nombre de Colis</span>
+                      <span className="block font-bold text-xs uppercase">N° Collo</span>
+                      <span className="block text-xs">N° Colis</span>
                     </th>
                     <th className={`${th} text-center`}>
                       <span className="block font-bold text-xs uppercase">Q.ta per collo</span>
@@ -1010,16 +2021,23 @@ const handlePrintPalette = async () => {
                   </tr>
                 </thead>
                 <tbody>
-                  {groups.map(g => {
-                    const article = getArticleByCode(articles, g.cableCode);
-                    const poids = article ? article.weight * g.totalQty : null;
+                  {rows.map((r, idx) => {
+                    const article = getArticleByCode(articles, r.cableCode);
+                    const poids = article ? article.weight * r.qty : null;
+                    const seq = (perCodeCounter.get(r.cableCode) || 0) + 1;
+                    perCodeCounter.set(r.cableCode, seq);
                     return (
-                      <tr key={`${g.cableCode}-${g.orderNumber}-${g.qtyPerColis}`}>
-                        <td className={`${th} font-mono font-semibold`}>{g.cableCode}</td>
-                        <td className={`${th} text-center`}>{g.nbColis}</td>
-                        <td className={`${th} text-center`}>{g.qtyPerColis}</td>
-                        <td className={`${th} text-center font-semibold`}>{g.totalQty}</td>
-                        <td className={`${th} text-center`}>{g.orderNumber}</td>
+                      <tr key={`${idx}-${r.cableCode}-${seq}`}>
+                        <td className={`${th} font-mono font-semibold`}>
+                          {r.cableCode}
+                          <span className="block text-[10px] font-normal text-slate-500">
+                            {article ? article.designation : 'Code non référencé'}
+                          </span>
+                        </td>
+                        <td className={`${th} text-center`}>{seq}</td>
+                        <td className={`${th} text-center`}>{r.qty}</td>
+                        <td className={`${th} text-center font-semibold`}>{r.qty}</td>
+                        <td className={`${th} text-center`}>{r.orderNumber}</td>
                         <td className={`${th} text-right`}>{poids === null ? '—' : poids.toLocaleString('fr-FR', { minimumFractionDigits: 3 })}</td>
                       </tr>
                     );
@@ -1042,6 +2060,16 @@ const handlePrintPalette = async () => {
           </div>
         );
       })()}
+
+      {/* Barre de navigation mobile en bas (Menu Principal / Session / Scan) — Historique DANS la session */}
+      {isMobile && (
+        <BottomNavBar
+          active="SESSION"
+          onHome={goHome}
+          onSessions={goSessions}
+          onScan={openScanFromMenu}
+        />
+      )}
     </div>
   );
 }

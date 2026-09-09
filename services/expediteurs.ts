@@ -32,3 +32,21 @@ export const saveExpediteurs = (expediteurs: Expediteur[]): void => {
     /* ignore */
   }
 };
+
+export const updateExpediteur = (id: string, data: Partial<Expediteur>): Expediteur | null => {
+  const expediteurs = loadExpediteurs();
+  const idx = expediteurs.findIndex(e => e.id === id);
+  if (idx < 0) return null;
+  const updated = { ...expediteurs[idx], ...data, id };
+  expediteurs[idx] = updated;
+  saveExpediteurs(expediteurs);
+  return updated;
+};
+
+export const deleteExpediteur = (id: string): boolean => {
+  const expediteurs = loadExpediteurs();
+  const next = expediteurs.filter(e => e.id !== id);
+  if (next.length === expediteurs.length) return false;
+  saveExpediteurs(next);
+  return true;
+};

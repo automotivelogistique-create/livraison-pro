@@ -1,12 +1,16 @@
 import React, { useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
-import { X, Plus, Upload, Users } from 'lucide-react';
+import { X, Plus, Upload, Users, Pencil, Trash2 } from 'lucide-react';
 import { Client } from '../types';
 
 interface ClientWindowProps {
   clients: Client[];
   onAdd: (client: Client) => void;
   onImport: (clients: Client[]) => void;
+  onUpdate?: (client: Client) => void;
+  onDelete?: (id: string) => void;
+  canEdit?: boolean;
+  canDelete?: boolean;
   onClose: () => void;
 }
 
@@ -29,33 +33,64 @@ const parseClientLine = (raw: string, id: string): Client | null => {
   };
 };
 
-export const ClientWindow: React.FC<ClientWindowProps> = ({ clients, onAdd, onImport, onClose }) => {
+export const ClientWindow: React.FC<ClientWindowProps> = ({ clients, onAdd, onImport, onUpdate, onDelete, canEdit = true, canDelete = true, onClose }) => {
   const [name, setName] = useState('');
   const [address, setAddress] = useState('');
   const [city, setCity] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [quickAdd, setQuickAdd] = useState('');
+  const [editingId, setEditingId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const startEdit = (client: Client) => {
+    setEditingId(client.id);
+    setName(client.name);
+    setAddress(client.address || '');
+    setCity(client.city || '');
+    setPhone(client.phone || '');
+    setEmail(client.email || '');
+  };
+
+  const resetForm = () => {
+    setEditingId(null);
+    setName('');
+    setAddress('');
+    setCity('');
+    setPhone('');
+    setEmail('');
+  };
 
   const handleAdd = () => {
     if (!name.trim()) {
       alert('Le nom du client est obligatoire.');
       return;
     }
-    onAdd({
-      id: `CLI-${Date.now()}`,
-      name: name.trim(),
-      address: address.trim(),
-      city: city.trim(),
-      phone: phone.trim(),
-      email: email.trim(),
-    });
-    setName('');
-    setAddress('');
-    setCity('');
-    setPhone('');
-    setEmail('');
+    if (editingId) {
+      onUpdate?.({
+        id: editingId,
+        name: name.trim(),
+        address: address.trim(),
+        city: city.trim(),
+        phone: phone.trim(),
+        email: email.trim(),
+      });
+    } else {
+      onAdd({
+        id: `CLI-${Date.now()}`,
+        name: name.trim(),
+        address: address.trim(),
+        city: city.trim(),
+        phone: phone.trim(),
+        email: email.trim(),
+      });
+    }
+    resetForm();
+  };
+
+  const handleDelete = (client: Client) => {
+    if (!confirm(`Supprimer le client ${client.name} ?`)) return;
+    onDelete?.(client.id);
   };
 
   const handleQuickAdd = () => {
@@ -112,11 +147,11 @@ export const ClientWindow: React.FC<ClientWindowProps> = ({ clients, onAdd, onIm
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-3 md:p-6">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-3xl max-h-[90dvh] flex flex-col">
+    <div className="fixed inset-0 z-50 bg-slate-900/60 flex p-0 md:p-0 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
+      <div className="bg-white w-full h-full max-w-full max-h-full rounded-none shadow-2xl flex flex-col">
         <div className="p-4 md:p-5 border-b border-slate-100 flex justify-between items-center">
           <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
-            <Users size={20} className="text-indigo-600" /> Base de données Clients
+            <Users size={20} className="text-pp-primaryBtn" /> Base de données Clients
           </h2>
           <button onClick={onClose} className="p-2 rounded-lg hover:bg-slate-100 text-slate-500 transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center">
             <X size={20} />
@@ -124,48 +159,60 @@ export const ClientWindow: React.FC<ClientWindowProps> = ({ clients, onAdd, onIm
         </div>
 
         <div className="p-4 md:p-5 space-y-4 overflow-auto flex-1">
-          {/* Ajout manuel */}
+          {/* Ajout / modification manuelle */}
           <div className="bg-slate-50 rounded-xl border border-slate-200 p-4">
-            <h3 className="font-semibold text-slate-700 mb-3">Ajout manuel</h3>
+            <h3 className="font-semibold text-slate-700 mb-3">
+              {editingId ? `Modifier le client — ${name}` : 'Ajout manuel'}
+            </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
               <input
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Nom du client *"
-                className="w-full px-3 py-2.5 bg-white border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 outline-none"
+                className="w-full px-3 py-2.5 bg-white border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-blue-200 focus:border-blue-400 outline-none"
               />
               <input
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
                 placeholder="Adresse"
-                className="w-full px-3 py-2.5 bg-white border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 outline-none"
+                className="w-full px-3 py-2.5 bg-white border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-blue-200 focus:border-blue-400 outline-none"
               />
               <input
                 value={city}
                 onChange={(e) => setCity(e.target.value)}
                 placeholder="Ville"
-                className="w-full px-3 py-2.5 bg-white border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 outline-none"
+                className="w-full px-3 py-2.5 bg-white border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-blue-200 focus:border-blue-400 outline-none"
               />
               <input
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
                 placeholder="Téléphone"
-                className="w-full px-3 py-2.5 bg-white border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 outline-none"
+                className="w-full px-3 py-2.5 bg-white border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-blue-200 focus:border-blue-400 outline-none"
               />
               <input
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 type="email"
                 placeholder="Email"
-                className="w-full px-3 py-2.5 bg-white border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 outline-none"
+                className="w-full px-3 py-2.5 bg-white border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-blue-200 focus:border-blue-400 outline-none"
               />
             </div>
-            <button
-              onClick={handleAdd}
-              className="mt-3 px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 flex items-center gap-2 text-sm font-medium transition-colors"
-            >
-              <Plus size={16} /> Ajouter le client
-            </button>
+            <div className="mt-3 flex items-center gap-2">
+              <button
+                onClick={handleAdd}
+                className="px-4 py-2 bg-pp-primaryBtn text-white rounded-lg hover:bg-pp-primaryBtnHover flex items-center gap-2 text-sm font-medium transition-colors"
+              >
+                {editingId ? <><Pencil size={16} /> Enregistrer</> : <><Plus size={16} /> Ajouter le client</>}
+              </button>
+              {editingId && (
+                <button
+                  onClick={resetForm}
+                  className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg text-sm font-medium transition-colors"
+                >
+                  Annuler
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Ajout rapide (coller) */}
@@ -178,7 +225,7 @@ export const ClientWindow: React.FC<ClientWindowProps> = ({ clients, onAdd, onIm
                 onChange={(e) => setQuickAdd(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter') handleQuickAdd(); }}
                 placeholder="Ex: SOTUMAG SARL; Zone Industrielle; Tunis; +216 71 000 111; contact@sotumag.tn"
-                className="flex-1 min-w-0 px-3 py-2.5 bg-white border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 outline-none"
+                className="flex-1 min-w-0 px-3 py-2.5 bg-white border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-blue-200 focus:border-blue-400 outline-none"
               />
               <button
                 onClick={handleQuickAdd}
@@ -206,19 +253,20 @@ export const ClientWindow: React.FC<ClientWindowProps> = ({ clients, onAdd, onIm
 
           {/* Liste des clients */}
           <div className="border border-slate-200 rounded-xl overflow-hidden">
-            <div className="px-4 py-3 bg-slate-50 border-b border-slate-100 flex justify-between items-center">
+            <div className="px-4 py-3 pp-table-header border-b border-blue-100 flex justify-between items-center">
               <span className="font-semibold text-slate-700">Clients ({clients.length})</span>
             </div>
             <div className="max-h-64 overflow-auto custom-scrollbar">
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[700px] text-sm text-left">
-                <thead className="text-xs text-slate-500 uppercase bg-slate-50 sticky top-0">
+                <table className="w-full min-w-[760px] text-sm text-left">
+                <thead className="text-xs text-slate-600 uppercase pp-table-header sticky top-0">
                   <tr>
                     <th className="px-4 py-2.5 font-medium">Nom</th>
                     <th className="px-4 py-2.5 font-medium">Adresse</th>
                     <th className="px-4 py-2.5 font-medium">Ville</th>
                     <th className="px-4 py-2.5 font-medium">Téléphone</th>
                     <th className="px-4 py-2.5 font-medium">Email</th>
+                    <th className="px-4 py-2.5 font-medium text-center">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -227,12 +275,34 @@ export const ClientWindow: React.FC<ClientWindowProps> = ({ clients, onAdd, onIm
                       <td className="px-4 py-2.5 font-medium text-slate-900">{c.name}</td>
                       <td className="px-4 py-2.5 text-slate-600">{c.address || '—'}</td>
                       <td className="px-4 py-2.5">
-                        <span className="inline-flex px-2 py-0.5 rounded-full text-xs font-medium bg-indigo-50 text-indigo-700">
+                        <span className="inline-flex px-2 py-0.5 rounded-full text-xs font-medium bg-blue-50 text-blue-700">
                           {c.city || '—'}
                         </span>
                       </td>
                       <td className="px-4 py-2.5 text-slate-600">{c.phone || '—'}</td>
                       <td className="px-4 py-2.5 text-slate-600">{c.email || '—'}</td>
+                      <td className="px-4 py-2.5">
+                        <div className="flex items-center justify-center gap-1">
+                          {canEdit && (
+                            <button
+                              onClick={() => startEdit(c)}
+                               className="p-2 rounded-lg text-pp-primaryBtn hover:bg-blue-50 transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center"
+                              title="Modifier le client"
+                            >
+                              <Pencil size={16} />
+                            </button>
+                          )}
+                          {canDelete && (
+                            <button
+                              onClick={() => handleDelete(c)}
+                              className="p-2 rounded-lg text-rose-500 hover:bg-rose-50 transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center"
+                              title="Supprimer le client"
+                            >
+                              <Trash2 size={16} />
+                            </button>
+                          )}
+                        </div>
+                      </td>
                     </tr>
                   ))}
                 </tbody>

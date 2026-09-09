@@ -1,21 +1,42 @@
 import React, { useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
-import { X, Plus, Upload, Package, Weight } from 'lucide-react';
+import { X, Plus, Upload, Package, Weight, Pencil, Trash2 } from 'lucide-react';
 import { Article } from '../types';
 
 interface ArticleWindowProps {
   articles: Article[];
   onAdd: (article: Article) => void;
   onImport: (articles: Article[]) => void;
+  onUpdate?: (article: Article) => void;
+  onDelete?: (id: string) => void;
+  canEdit?: boolean;
+  canDelete?: boolean;
   onClose: () => void;
 }
 
-export const ArticleWindow: React.FC<ArticleWindowProps> = ({ articles, onAdd, onImport, onClose }) => {
+export const ArticleWindow: React.FC<ArticleWindowProps> = ({ articles, onAdd, onImport, onUpdate, onDelete, canEdit = true, canDelete = true, onClose }) => {
   const [code, setCode] = useState('');
   const [designation, setDesignation] = useState('');
   const [category, setCategory] = useState('');
   const [weight, setWeight] = useState('');
+  const [editingId, setEditingId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const startEdit = (article: Article) => {
+    setEditingId(article.id);
+    setCode(article.code);
+    setDesignation(article.designation);
+    setCategory(article.category);
+    setWeight(String(article.weight));
+  };
+
+  const resetForm = () => {
+    setEditingId(null);
+    setCode('');
+    setDesignation('');
+    setCategory('');
+    setWeight('');
+  };
 
   const handleAdd = () => {
     const w = parseFloat(weight.replace(',', '.'));
@@ -23,17 +44,29 @@ export const ArticleWindow: React.FC<ArticleWindowProps> = ({ articles, onAdd, o
       alert('Le code et le poids (kg) sont obligatoires.');
       return;
     }
-    onAdd({
-      id: `ART-${Date.now()}`,
-      code: code.trim().toUpperCase(),
-      designation: designation.trim(),
-      category: category.trim() || 'Général',
-      weight: w,
-    });
-    setCode('');
-    setDesignation('');
-    setCategory('');
-    setWeight('');
+    if (editingId) {
+      onUpdate?.({
+        id: editingId,
+        code: code.trim().toUpperCase(),
+        designation: designation.trim(),
+        category: category.trim() || 'Général',
+        weight: w,
+      });
+    } else {
+      onAdd({
+        id: `ART-${Date.now()}`,
+        code: code.trim().toUpperCase(),
+        designation: designation.trim(),
+        category: category.trim() || 'Général',
+        weight: w,
+      });
+    }
+    resetForm();
+  };
+
+  const handleDelete = (article: Article) => {
+    if (!confirm(`Supprimer l'article ${article.code} ?`)) return;
+    onDelete?.(article.id);
   };
 
   const handleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -74,11 +107,11 @@ export const ArticleWindow: React.FC<ArticleWindowProps> = ({ articles, onAdd, o
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-3 md:p-6">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-3xl max-h-[90dvh] flex flex-col">
+    <div className="fixed inset-0 z-50 bg-slate-900/60 flex p-0 md:p-0 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
+      <div className="bg-white w-full h-full max-w-full max-h-full rounded-none shadow-2xl flex flex-col">
         <div className="p-4 md:p-5 border-b border-slate-100 flex justify-between items-center">
           <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
-            <Package size={20} className="text-indigo-600" /> Base de données Articles
+            <Package size={20} className="text-pp-primaryBtn" /> Base de données Articles
           </h2>
           <button onClick={onClose} className="p-2 rounded-lg hover:bg-slate-100 text-slate-500 transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center">
             <X size={20} />
@@ -86,28 +119,30 @@ export const ArticleWindow: React.FC<ArticleWindowProps> = ({ articles, onAdd, o
         </div>
 
         <div className="p-4 md:p-5 space-y-4 overflow-auto flex-1">
-          {/* Ajout manuel */}
+          {/* Ajout / modification manuelle */}
           <div className="bg-slate-50 rounded-xl border border-slate-200 p-4">
-            <h3 className="font-semibold text-slate-700 mb-3">Ajout manuel</h3>
+            <h3 className="font-semibold text-slate-700 mb-3">
+              {editingId ? `Modifier l'article — ${code}` : 'Ajout manuel'}
+            </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <input
                 value={code}
                 onChange={(e) => setCode(e.target.value)}
                 placeholder="Code article (ex: CBL-4X25)"
-                className="w-full px-3 py-2.5 bg-white border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 outline-none"
+                className="w-full px-3 py-2.5 bg-white border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-blue-200 focus:border-blue-400 outline-none"
               />
               <input
                 value={designation}
                 onChange={(e) => setDesignation(e.target.value)}
                 placeholder="Désignation"
-                className="w-full px-3 py-2.5 bg-white border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 outline-none"
+                className="w-full px-3 py-2.5 bg-white border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-blue-200 focus:border-blue-400 outline-none"
               />
               <input
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
                 list="article-categories"
                 placeholder="Catégorie"
-                className="w-full px-3 py-2.5 bg-white border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 outline-none"
+                className="w-full px-3 py-2.5 bg-white border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-blue-200 focus:border-blue-400 outline-none"
               />
               <datalist id="article-categories">
                 {Array.from(new Set(articles.map(a => a.category))).map(c => <option key={c} value={c} />)}
@@ -120,17 +155,27 @@ export const ArticleWindow: React.FC<ArticleWindowProps> = ({ articles, onAdd, o
                   step="0.01"
                   min="0"
                   placeholder="Poids (kg)"
-                  className="w-full pl-8 pr-3 py-2.5 bg-white border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 outline-none"
+                  className="w-full pl-8 pr-3 py-2.5 bg-white border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-blue-200 focus:border-blue-400 outline-none"
                 />
                 <Weight size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
               </div>
             </div>
-            <button
-              onClick={handleAdd}
-              className="mt-3 px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 flex items-center gap-2 text-sm font-medium transition-colors"
-            >
-              <Plus size={16} /> Ajouter l'article
-            </button>
+            <div className="mt-3 flex items-center gap-2">
+              <button
+                onClick={handleAdd}
+                className="px-4 py-2 bg-pp-primaryBtn text-white rounded-lg hover:bg-pp-primaryBtnHover flex items-center gap-2 text-sm font-medium transition-colors"
+              >
+                {editingId ? <><Pencil size={16} /> Enregistrer</> : <><Plus size={16} /> Ajouter l'article</>}
+              </button>
+              {editingId && (
+                <button
+                  onClick={resetForm}
+                  className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg text-sm font-medium transition-colors"
+                >
+                  Annuler
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Importation Excel */}
@@ -150,18 +195,19 @@ export const ArticleWindow: React.FC<ArticleWindowProps> = ({ articles, onAdd, o
 
           {/* Liste des articles */}
           <div className="border border-slate-200 rounded-xl overflow-hidden">
-            <div className="px-4 py-3 bg-slate-50 border-b border-slate-100 flex justify-between items-center">
+            <div className="px-4 py-3 pp-table-header border-b border-blue-100 flex justify-between items-center">
               <span className="font-semibold text-slate-700">Articles ({articles.length})</span>
             </div>
             <div className="max-h-64 overflow-auto custom-scrollbar">
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[560px] text-sm text-left">
-                <thead className="text-xs text-slate-500 uppercase bg-slate-50 sticky top-0">
+                <table className="w-full min-w-[620px] text-sm text-left">
+                <thead className="text-xs text-slate-600 uppercase pp-table-header sticky top-0">
                   <tr>
                     <th className="px-4 py-2.5 font-medium">Code</th>
                     <th className="px-4 py-2.5 font-medium">Désignation</th>
                     <th className="px-4 py-2.5 font-medium">Catégorie</th>
                     <th className="px-4 py-2.5 font-medium text-right">Poids (kg)</th>
+                    <th className="px-4 py-2.5 font-medium text-center">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -170,11 +216,33 @@ export const ArticleWindow: React.FC<ArticleWindowProps> = ({ articles, onAdd, o
                       <td className="px-4 py-2.5 font-mono font-medium text-slate-900">{a.code}</td>
                       <td className="px-4 py-2.5 text-slate-600">{a.designation || '—'}</td>
                       <td className="px-4 py-2.5">
-                        <span className="inline-flex px-2 py-0.5 rounded-full text-xs font-medium bg-indigo-50 text-indigo-700">
+                        <span className="inline-flex px-2 py-0.5 rounded-full text-xs font-medium bg-blue-50 text-blue-700">
                           {a.category}
                         </span>
                       </td>
                       <td className="px-4 py-2.5 text-right font-medium text-slate-700">{a.weight.toLocaleString('fr-FR', { minimumFractionDigits: 2 })}</td>
+                      <td className="px-4 py-2.5">
+                        <div className="flex items-center justify-center gap-1">
+                          {canEdit && (
+                            <button
+                              onClick={() => startEdit(a)}
+                               className="p-2 rounded-lg text-pp-primaryBtn hover:bg-blue-50 transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center"
+                              title="Modifier l'article"
+                            >
+                              <Pencil size={16} />
+                            </button>
+                          )}
+                          {canDelete && (
+                            <button
+                              onClick={() => handleDelete(a)}
+                              className="p-2 rounded-lg text-rose-500 hover:bg-rose-50 transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center"
+                              title="Supprimer l'article"
+                            >
+                              <Trash2 size={16} />
+                            </button>
+                          )}
+                        </div>
+                      </td>
                     </tr>
                   ))}
                 </tbody>

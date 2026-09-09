@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, Save, Plus, Building2, CalendarDays, FileText, Users, User, Boxes } from 'lucide-react';
+import { X, Save, Plus, Building2, CalendarDays, FileText, Users, User, Boxes, Trash2 } from 'lucide-react';
 import { Client, Expediteur, DeliverySession, InvoiceItem } from '../types';
 import { ImportInvoice } from './ImportInvoice';
 
@@ -33,6 +33,33 @@ export const SessionFormWindow: React.FC<SessionFormWindowProps> = ({ clients, e
     initial?.paletteCount || Math.max(1, new Set((initial?.scannedItems || []).map(s => s.paletteId).filter(Boolean)).size)
   );
   const [invoiceItems, setInvoiceItems] = useState<InvoiceItem[]>(initial?.invoiceItems || []);
+  const [manualCode, setManualCode] = useState('');
+  const [manualQty, setManualQty] = useState('');
+  const [manualOrder, setManualOrder] = useState('');
+
+  const handleManualAdd = () => {
+    const qty = parseInt(manualQty, 10);
+    if (!manualCode.trim() || isNaN(qty) || qty <= 0) {
+      alert('Code câble et quantité (entière positive) obligatoires.');
+      return;
+    }
+    setInvoiceItems(prev => [
+      ...prev,
+      {
+        id: `MAN-${Date.now()}`,
+        cableCode: manualCode.trim(),
+        orderNumber: manualOrder.trim(),
+        expectedQuantity: qty,
+      },
+    ]);
+    setManualCode('');
+    setManualQty('');
+    setManualOrder('');
+  };
+
+  const handleManualRemove = (id: string) => {
+    setInvoiceItems(prev => prev.filter(i => i.id !== id));
+  };
 
   const handleSave = () => {
     if (!client.trim()) {
@@ -41,10 +68,6 @@ export const SessionFormWindow: React.FC<SessionFormWindowProps> = ({ clients, e
     }
     if (!date) {
       alert('Veuillez choisir une date de livraison.');
-      return;
-    }
-    if (invoiceItems.length === 0 && !initial) {
-      alert('Veuillez importer la facture (Excel) avant de créer la session.');
       return;
     }
     onSave({
@@ -59,8 +82,8 @@ export const SessionFormWindow: React.FC<SessionFormWindowProps> = ({ clients, e
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-3 md:p-6 pt-[calc(env(safe-area-inset-top)+1rem)] pb-[calc(env(safe-area-inset-bottom)+1rem)]">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[90dvh] flex flex-col">
+    <div className="fixed inset-0 z-50 bg-slate-900/60 flex p-0 md:p-0 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
+      <div className="bg-white w-full h-full max-w-full max-h-full rounded-none shadow-2xl flex flex-col">
         <div className="p-4 md:p-5 border-b border-slate-100 flex justify-between items-center">
           <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
             {initial ? (
@@ -171,6 +194,40 @@ export const SessionFormWindow: React.FC<SessionFormWindowProps> = ({ clients, e
           <div>
             <label className="block text-sm font-medium text-slate-700 mb-1.5">Facture (liste des articles)</label>
             <ImportInvoice onImport={setInvoiceItems} />
+
+            {/* Ajout manuel de lignes */}
+            <div className="mt-3 bg-slate-50 rounded-xl border border-slate-200 p-3">
+              <h4 className="text-sm font-semibold text-slate-700 mb-2">Ajout manuel de lignes</h4>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+                <input
+                  value={manualCode}
+                  onChange={(e) => setManualCode(e.target.value)}
+                  placeholder="Code câble"
+                  className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-sm font-mono focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 outline-none min-h-[44px]"
+                />
+                <input
+                  value={manualQty}
+                  onChange={(e) => setManualQty(e.target.value)}
+                  type="number"
+                  min={1}
+                  placeholder="Quantité"
+                  className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 outline-none min-h-[44px]"
+                />
+                <input
+                  value={manualOrder}
+                  onChange={(e) => setManualOrder(e.target.value)}
+                  placeholder="N° Commande"
+                  className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 outline-none min-h-[44px]"
+                />
+                <button
+                  onClick={handleManualAdd}
+                  className="px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-medium flex items-center justify-center gap-1.5 transition-colors min-h-[44px]"
+                >
+                  <Plus size={16} /> Ajouter
+                </button>
+              </div>
+            </div>
+
             {invoiceItems.length > 0 ? (
               <div className="mt-3 border border-slate-200 rounded-xl overflow-hidden">
                 <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-100 flex justify-between items-center">
@@ -184,6 +241,7 @@ export const SessionFormWindow: React.FC<SessionFormWindowProps> = ({ clients, e
                         <th className="px-4 py-2 font-medium">Code câble</th>
                         <th className="px-4 py-2 font-medium">N° Ordre</th>
                         <th className="px-4 py-2 text-right font-medium">Qté</th>
+                        <th className="px-4 py-2 text-center font-medium w-12"></th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -192,6 +250,15 @@ export const SessionFormWindow: React.FC<SessionFormWindowProps> = ({ clients, e
                           <td className="px-4 py-1.5 font-mono text-xs font-medium text-slate-900">{item.cableCode}</td>
                           <td className="px-4 py-1.5 text-xs text-slate-600">{item.orderNumber}</td>
                           <td className="px-4 py-1.5 text-right text-xs font-medium text-slate-700">{item.expectedQuantity}</td>
+                          <td className="px-4 py-1.5 text-center">
+                            <button
+                              onClick={() => handleManualRemove(item.id)}
+                              className="p-1.5 rounded-md text-rose-500 hover:bg-rose-50 transition-colors"
+                              title="Retirer cette ligne"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -200,7 +267,7 @@ export const SessionFormWindow: React.FC<SessionFormWindowProps> = ({ clients, e
                 </div>
               </div>
             ) : (
-              <p className="text-xs text-slate-400 mt-2">Aucune ligne importée pour le moment.</p>
+              <p className="text-xs text-slate-400 mt-2">Aucune ligne pour le moment. Importez la facture ou ajoutez des lignes manuellement.</p>
             )}
           </div>
         </div>

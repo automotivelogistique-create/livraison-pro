@@ -30,3 +30,21 @@ export const saveClients = (clients: Client[]): void => {
     /* ignore */
   }
 };
+
+export const updateClient = (id: string, data: Partial<Client>): Client | null => {
+  const clients = loadClients();
+  const idx = clients.findIndex(c => c.id === id);
+  if (idx < 0) return null;
+  const updated = { ...clients[idx], ...data, id };
+  clients[idx] = updated;
+  saveClients(clients);
+  return updated;
+};
+
+export const deleteClient = (id: string): boolean => {
+  const clients = loadClients();
+  const next = clients.filter(c => c.id !== id);
+  if (next.length === clients.length) return false;
+  saveClients(next);
+  return true;
+};

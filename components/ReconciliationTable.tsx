@@ -1,8 +1,7 @@
 import React, { useState, Fragment, useMemo, useEffect } from 'react';
 import { ReconciliationStatus, Article, ColisGroupLine, ScannedItem } from '../types';
-import { CheckCircle, AlertCircle, XCircle, Clock, Pencil, Trash2, Check, X, Save, ChevronDown, Boxes, Plus, ArrowUp, ArrowDown, ArrowUpDown, FileDown, Lock, Search } from 'lucide-react';
+import { CheckCircle, AlertCircle, XCircle, Clock, Trash2, Check, X, Save, ChevronDown, Boxes, Plus, ArrowUp, ArrowDown, ArrowUpDown, Lock, Search, Filter } from 'lucide-react';
 import { getArticleByCode } from '../services/articles';
-import * as XLSX from 'xlsx';
 
 interface Props {
   data: ReconciliationStatus[];
@@ -11,6 +10,7 @@ interface Props {
   colisByRow: Record<string, ColisGroupLine[]>;
   scannedItems?: ScannedItem[];
   locked?: boolean;
+  canEdit?: boolean;
   paletteOptions?: string[];
   activePalette?: string;
   onEditRow?: (row: ReconciliationStatus, newQuantity: number) => void;
@@ -76,13 +76,14 @@ interface ColisEditorProps {
   lines: ColisGroupLine[];
   palettes: string[];
   locked?: boolean;
+  hasScan?: boolean;
   onSave: (lines: ColisGroupLine[]) => void;
   onClose: () => void;
 }
 
-const ColisEditor: React.FC<ColisEditorProps> = ({ lines, palettes, locked = false, onSave, onClose }) => {
+const ColisEditor: React.FC<ColisEditorProps> = ({ lines, palettes, locked = false, hasScan = false, onSave, onClose }) => {
   const [draft, setDraft] = useState<ColisGroupLine[]>(
-    lines.length > 0 ? lines.map(l => ({ ...l, palette: l.palette || '' })) : [{ qtyPerColis: 1, nbColis: 1, palette: '' }]
+    lines.length > 0 ? lines.map(l => ({ ...l, palette: l.palette || '' })) : (hasScan ? [{ qtyPerColis: 1, nbColis: 1, palette: '' }] : [{ qtyPerColis: 0, nbColis: 0, palette: '' }])
   );
 
   const update = (idx: number, patch: Partial<ColisGroupLine>) => {
@@ -90,7 +91,7 @@ const ColisEditor: React.FC<ColisEditorProps> = ({ lines, palettes, locked = fal
   };
 
   const add = () => {
-    setDraft(prev => [...prev, { qtyPerColis: 1, nbColis: 1, palette: '' }]);
+    setDraft(prev => [...prev, { qtyPerColis: 0, nbColis: 0, palette: '' }]);
   };
 
   const remove = (idx: number) => {
@@ -103,8 +104,12 @@ const ColisEditor: React.FC<ColisEditorProps> = ({ lines, palettes, locked = fal
         qtyPerColis: parseInt(String(l.qtyPerColis)) || 0,
         nbColis: parseInt(String(l.nbColis)) || 0,
         palette: (l.palette || '').trim(),
-      }))
-      .filter(l => l.qtyPerColis > 0 && l.nbColis > 0);
+      }));
+    const incomplete = cleaned.some(l => l.qtyPerColis <= 0 || l.nbColis <= 0);
+    if (incomplete) {
+      window.alert('Toutes les lignes de colis doivent être entièrement renseignées : quantité par colis et nombre de colis > 0.');
+      return;
+    }
     onSave(cleaned);
     onClose();
   };
@@ -139,17 +144,19 @@ const ColisEditor: React.FC<ColisEditorProps> = ({ lines, palettes, locked = fal
               <input
                 type="number"
                 min={0}
-                value={l.qtyPerColis}
+                value={hasScan ? l.qtyPerColis : (l.qtyPerColis || '')}
                 onChange={(e) => update(idx, { qtyPerColis: parseInt(e.target.value) || 0 })}
                 disabled={locked}
+                placeholder={hasScan ? undefined : '-'}
                 className="w-full min-w-0 px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm text-right focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 outline-none disabled:bg-slate-100 disabled:text-slate-500"
               />
               <input
                 type="number"
                 min={0}
-                value={l.nbColis}
+                value={hasScan ? l.nbColis : (l.nbColis || '')}
                 onChange={(e) => update(idx, { nbColis: parseInt(e.target.value) || 0 })}
                 disabled={locked}
+                placeholder={hasScan ? undefined : '-'}
                 className="w-full min-w-0 px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm text-right focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 outline-none disabled:bg-slate-100 disabled:text-slate-500"
               />
               <div className="flex items-center gap-2 min-w-0">
@@ -196,7 +203,9 @@ const ColisEditor: React.FC<ColisEditorProps> = ({ lines, palettes, locked = fal
   );
 };
 
-export const ReconciliationTable: React.FC<Props> = ({ data, articles, colisMap, colisByRow, scannedItems = [], locked = false, paletteOptions, activePalette = '', onEditRow, onDeleteRow, onUpdateColis, onAssignPalette }) => {
+type DispRow = ReconciliationStatus & { dp?: string };
+
+export const ReconciliationTable: React.FC<Props> = ({ data, articles, colisMap, colisByRow, scannedItems = [], locked = false, canEdit = true, paletteOptions, activePalette = '', onEditRow, onDeleteRow, onUpdateColis, onAssignPalette }) => {
   const [statusFilter, setStatusFilter] = useState<Set<string>>(new Set());
   const [statusMenuOpen, setStatusMenuOpen] = useState(false);
   const [search, setSearch] = useState('');
@@ -209,6 +218,7 @@ export const ReconciliationTable: React.FC<Props> = ({ data, articles, colisMap,
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
   const [editorKey, setEditorKey] = useState<string | null>(null);
 
+  const readOnly = locked || !canEdit;
   const allPalettes = useMemo(() => Array.from(new Set(scannedItems.map(s => s.paletteId).filter(Boolean))), [scannedItems]);
 
   const groupsFor = (key: string): ColisGroupLine[] => colisMap[key] ?? colisByRow[key] ?? [];
@@ -216,6 +226,7 @@ export const ReconciliationTable: React.FC<Props> = ({ data, articles, colisMap,
   const palettesFor = (key: string): string[] => {
     const set = new Set<string>();
     scannedItems.forEach(s => { if (scanKey(s) === key && s.paletteId) set.add(s.paletteId); });
+    (colisMap[key] || []).forEach(l => { if (l.palette) set.add(l.palette); });
     return Array.from(set);
   };
   const paletteForQty = (key: string, qty: number): string => {
@@ -297,6 +308,8 @@ export const ReconciliationTable: React.FC<Props> = ({ data, articles, colisMap,
     if (grouping === 'STATUS') return row.status;
     if (grouping === 'ARTICLE') return row.item.cableCode;
     if (grouping === 'PALETTE') {
+      const dp = (row as DispRow).dp;
+      if (dp !== undefined) return dp === '' ? 'Sans palette' : dp;
       const p = palettesFor(rowKey(row));
       return p.length > 0 ? p.join(', ') : 'Sans palette';
     }
@@ -307,7 +320,37 @@ export const ReconciliationTable: React.FC<Props> = ({ data, articles, colisMap,
     return '';
   };
 
-  const grouped = useMemoGrouping(sortedFiltered, grouping, getGroupKey);
+  const displayRows = useMemo<ReconciliationStatus[]>(() => {
+    if (grouping !== 'PALETTE') return sortedFiltered;
+    const out: DispRow[] = [];
+    sortedFiltered.forEach(row => {
+      const key = rowKey(row);
+      const pals = palettesFor(key);
+      const unassigned = scannedItems.filter(s => scanKey(s) === key && !s.paletteId).reduce((a, s) => a + s.quantity, 0);
+      if (pals.length === 0) {
+        out.push(row as DispRow);
+        return;
+      }
+      pals.forEach(p => {
+        const sQty = scannedItems.filter(s => scanKey(s) === key && s.paletteId === p).reduce((a, s) => a + s.quantity, 0);
+        const cQty = (colisMap[key] || []).filter(l => l.palette === p).reduce((a, l) => a + l.nbColis * l.qtyPerColis, 0);
+        const qty = sQty + cQty;
+        const expected = row.item.expectedQuantity;
+        const status: ReconciliationStatus['status'] =
+          qty === expected ? 'MATCH' : qty > expected ? 'EXTRA' : qty === 0 ? 'MISSING' : 'PARTIAL';
+        out.push({ ...row, scannedQuantity: qty, diff: qty - expected, status, dp: p });
+      });
+      if (unassigned > 0) {
+        const expected = row.item.expectedQuantity;
+        const uStatus: ReconciliationStatus['status'] =
+          unassigned === expected ? 'MATCH' : unassigned > expected ? 'EXTRA' : unassigned === 0 ? 'MISSING' : 'PARTIAL';
+        out.push({ ...row, scannedQuantity: unassigned, diff: unassigned - expected, status: uStatus, dp: '' });
+      }
+    });
+    return out;
+  }, [grouping, sortedFiltered, scannedItems, colisMap]);
+
+  const grouped = useMemoGrouping(displayRows, grouping, getGroupKey);
 
   const rowWeight = (row: ReconciliationStatus): number | null => {
     const article = getArticleByCode(articles, row.item.cableCode);
@@ -351,32 +394,9 @@ export const ReconciliationTable: React.FC<Props> = ({ data, articles, colisMap,
     }
   };
 
-  const handleExport = () => {
-    const header = ['Statut', 'Catégorie article', 'Code câble', 'N° Ordre', 'Palette numéro', 'Nb colis', 'Scanné', 'Attendu', 'Écart'];
-    const rows = sortedFiltered.map(r => {
-      const article = getArticleByCode(articles, r.item.cableCode);
-      return [
-        STATUS_LABEL[r.status] || r.status,
-        article?.category || '',
-        r.item.cableCode,
-        r.item.orderNumber,
-        palettesFor(rowKey(r)).join(', '),
-        nbColisFor(rowKey(r)),
-        r.scannedQuantity,
-        r.item.expectedQuantity,
-        r.diff,
-      ];
-    });
-    const ws = XLSX.utils.aoa_to_sheet([header, ...rows]);
-    ws['!cols'] = header.map((_, i) => ({ wch: i === 0 || i === 1 || i === 4 ? 16 : 12 }));
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Rapprochement');
-    XLSX.writeFile(wb, `Rapprochement_${new Date().toISOString().slice(0, 10)}.xlsx`);
-  };
-
   const startEdit = (e: React.MouseEvent, row: ReconciliationStatus) => {
     e.stopPropagation();
-    if (locked) return;
+    if (readOnly) return;
     setEditingId(row.item.id);
     setEditValue(String(row.scannedQuantity));
   };
@@ -398,7 +418,7 @@ export const ReconciliationTable: React.FC<Props> = ({ data, articles, colisMap,
 
   const handleDelete = (e: React.MouseEvent, row: ReconciliationStatus) => {
     e.stopPropagation();
-    if (locked) return;
+    if (readOnly) return;
     if (!window.confirm(`Supprimer la ligne ${row.item.cableCode} (${row.item.orderNumber}) ?`)) return;
     onDeleteRow?.(row);
   };
@@ -439,61 +459,6 @@ export const ReconciliationTable: React.FC<Props> = ({ data, articles, colisMap,
     </th>
   );
 
-  // Contenu du détail colisage — partagé entre la table desktop et les cartes mobiles
-  const renderDetailContent = (row: ReconciliationStatus) => {
-    const rkey = rowKey(row);
-    const groups = groupsFor(rkey);
-    return (
-      <>
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
-          <h4 className="text-sm font-bold text-slate-800 flex items-center gap-2">
-            <Boxes size={16} className="text-indigo-600" />
-            Détail colisage
-          </h4>
-          <button
-            onClick={(e) => { e.stopPropagation(); setEditorKey(rkey); }}
-            disabled={locked}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-lg text-xs font-semibold transition-colors min-h-[44px]"
-          >
-            <Pencil size={13} /> Modifier les colis
-          </button>
-        </div>
-        {groups.length === 0 ? (
-          <p className="text-sm text-slate-400 mb-3">Aucun colis renseigné pour cette ligne. Cliquez sur « Modifier les colis ».</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full max-w-md text-sm mb-4">
-              <thead>
-                <tr className="text-xs text-slate-500 uppercase">
-                  <th className="py-1.5 text-left font-medium">Qté par colis</th>
-                  <th className="py-1.5 text-center font-medium">Nb colis</th>
-                  <th className="py-1.5 text-right font-medium">Qté totale</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {groups.map((g, gi) => (
-                  <tr key={gi}>
-                    <td className="py-1.5 font-medium text-slate-800">{g.qtyPerColis}</td>
-                    <td className="py-1.5 text-center font-medium text-slate-700">{g.nbColis}</td>
-                    <td className="py-1.5 text-right font-semibold text-slate-800">{g.nbColis * g.qtyPerColis}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </>
-    );
-  };
-
-  const renderDetail = (row: ReconciliationStatus) => (
-    <tr className="bg-slate-50/80">
-      <td colSpan={9} className="px-6 py-4">
-        {renderDetailContent(row)}
-      </td>
-    </tr>
-  );
-
   const renderRow = (row: ReconciliationStatus, key: string) => {
     const isEditing = editingId === row.item.id;
     const rkey = rowKey(row);
@@ -509,17 +474,6 @@ export const ReconciliationTable: React.FC<Props> = ({ data, articles, colisMap,
           <td className="px-6 py-4">{renderStatusBadge(row.status)}</td>
           <td className="px-6 py-4 font-medium text-slate-900">{row.item.cableCode}</td>
           <td className="px-6 py-4 text-slate-600">{row.item.orderNumber}</td>
-          <td className="px-6 py-4">
-            {palettesFor(rkey).length > 0 ? (
-              <div className="flex flex-wrap gap-1">
-                {palettesFor(rkey).map(p => (
-                  <span key={p} className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 font-mono text-xs">{p}</span>
-                ))}
-              </div>
-            ) : (
-              <span className="text-slate-300">—</span>
-            )}
-          </td>
           <td className="px-6 py-4 text-center">
             {nbColis > 0 ? (
               <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-100 text-indigo-700">
@@ -549,30 +503,14 @@ export const ReconciliationTable: React.FC<Props> = ({ data, articles, colisMap,
           </td>
           <td className="px-4 py-4">
             <div className="flex items-center justify-center gap-0.5">
-              <button
-                onClick={(e) => { e.stopPropagation(); toggleExpand(rkey); }}
-                className={`min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg transition-colors ${isExpanded ? 'text-indigo-600 hover:bg-indigo-50' : 'text-slate-400 hover:bg-slate-100'}`}
-                title={isExpanded ? 'Masquer le détail' : 'Afficher le détail colisage'}
-              >
-                <ChevronDown size={16} className={`transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
-              </button>
-              {isEditing ? (
-                <>
-                  <button onClick={(e) => confirmEdit(e, row)} className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-emerald-600 hover:bg-emerald-50 transition-colors" title="Valider"><Check size={16} /></button>
-                  <button onClick={(e) => cancelEdit(e)} className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 transition-colors" title="Annuler"><X size={16} /></button>
-                </>
-              ) : locked ? (
+              {readOnly ? (
                 <span className="min-h-[44px] min-w-[44px] flex items-center justify-center text-slate-200" title="Session clôturée — modification verrouillée"><Lock size={16} /></span>
               ) : (
-                <>
-                  <button onClick={(e) => startEdit(e, row)} className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-indigo-600 hover:bg-indigo-50 transition-colors" title="Modifier la quantité scannée"><Pencil size={16} /></button>
-                  <button onClick={(e) => handleDelete(e, row)} className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-rose-500 hover:bg-rose-50 transition-colors" title="Supprimer la ligne"><Trash2 size={16} /></button>
-                </>
+                <button onClick={(e) => handleDelete(e, row)} className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-rose-500 hover:bg-rose-50 transition-colors" title="Supprimer la ligne"><Trash2 size={16} /></button>
               )}
             </div>
           </td>
         </tr>
-        {isExpanded && renderDetail(row)}
       </Fragment>
     );
   };
@@ -588,8 +526,8 @@ export const ReconciliationTable: React.FC<Props> = ({ data, articles, colisMap,
     }, { colis: 0, scanned: 0, expected: 0, diff: 0 });
     return (
       <Fragment key={`group-${label}`}>
-        <tr className="bg-indigo-50/60">
-          <td colSpan={9} className="px-6 py-2 text-xs">
+          <tr className="bg-indigo-50/60">
+            <td colSpan={8} className="px-6 py-2 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-bold uppercase tracking-wide text-indigo-700">
                 {label} — {rows.length} ligne{rows.length > 1 ? 's' : ''}
@@ -615,7 +553,7 @@ export const ReconciliationTable: React.FC<Props> = ({ data, articles, colisMap,
     const palettes = palettesFor(rkey);
 
     return (
-      <div key={key} className="bg-white rounded-xl shadow-sm border border-slate-200 p-3 space-y-2">
+      <div key={key} onClick={() => setEditorKey(prev => (prev === rkey ? null : rkey))} className="bg-white rounded-xl shadow-sm border border-slate-200 p-3 space-y-2 cursor-pointer">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 flex flex-col gap-1.5">
             <div className="flex items-center gap-2 flex-wrap">
@@ -625,29 +563,10 @@ export const ReconciliationTable: React.FC<Props> = ({ data, articles, colisMap,
             <span className="text-xs text-slate-500">N° ordre : {row.item.orderNumber}</span>
           </div>
           <div className="flex items-center gap-0.5 flex-shrink-0">
-            {isEditing ? (
-              <>
-                <button onClick={(e) => confirmEdit(e, row)} className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-emerald-600 hover:bg-emerald-50 transition-colors" title="Valider"><Check size={18} /></button>
-                <button onClick={(e) => cancelEdit(e)} className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 transition-colors" title="Annuler"><X size={18} /></button>
-              </>
+            {readOnly ? (
+              <span className="min-h-[44px] min-w-[44px] flex items-center justify-center text-slate-200" title="Session clôturée — modification verrouillée"><Lock size={18} /></span>
             ) : (
-              <>
-                <button
-                  onClick={() => toggleExpand(rkey)}
-                  className={`min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg transition-colors ${isExpanded ? 'text-indigo-600 hover:bg-indigo-50' : 'text-slate-400 hover:bg-slate-100'}`}
-                  title={isExpanded ? 'Masquer le détail' : 'Afficher le détail colisage'}
-                >
-                  <ChevronDown size={18} className={`transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
-                </button>
-                {locked ? (
-                  <span className="min-h-[44px] min-w-[44px] flex items-center justify-center text-slate-200" title="Session clôturée — modification verrouillée"><Lock size={18} /></span>
-                ) : (
-                  <>
-                    <button onClick={(e) => startEdit(e, row)} className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-indigo-600 hover:bg-indigo-50 transition-colors" title="Modifier la quantité scannée"><Pencil size={18} /></button>
-                    <button onClick={(e) => handleDelete(e, row)} className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-rose-500 hover:bg-rose-50 transition-colors" title="Supprimer la ligne"><Trash2 size={18} /></button>
-                  </>
-                )}
-              </>
+              <button onClick={(e) => handleDelete(e, row)} className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-rose-500 hover:bg-rose-50 transition-colors" title="Supprimer la ligne"><Trash2 size={18} /></button>
             )}
           </div>
         </div>
@@ -693,10 +612,6 @@ export const ReconciliationTable: React.FC<Props> = ({ data, articles, colisMap,
             <p className={`font-bold ${row.diff < 0 ? 'text-rose-500' : row.diff > 0 ? 'text-emerald-500' : 'text-slate-300'}`}>{row.diff > 0 ? `+${row.diff}` : row.diff}</p>
           </div>
         </div>
-
-        {isExpanded && (
-          <div className="pt-2 border-t border-slate-100">{renderDetailContent(row)}</div>
-        )}
       </div>
     );
   };
@@ -731,38 +646,57 @@ export const ReconciliationTable: React.FC<Props> = ({ data, articles, colisMap,
             <span className="text-xs font-medium px-2.5 py-0.5 rounded-full bg-slate-200 text-slate-600">
               {filtered.length} / {data.length} Lignes
             </span>
-            <button
-              onClick={handleExport}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold transition-colors min-h-[44px]"
-              title="Exporter le rapprochement en Excel"
-            >
-              <FileDown size={14} /> Exporter Excel
-            </button>
           </div>
         </div>
 
-        {/* Filtres : statuts (multi-coches) + recherche */}
+        {/* Filtres : statut, recherche, regroupement, enregistrer */}
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex flex-wrap items-center gap-1.5" title="Filtrer par statut (plusieurs choix possibles)">
-            {STATUS_OPTIONS.map(opt => {
-              const active = statusFilter.has(opt.key);
-              return (
-                <button
-                  key={opt.key}
-                  onClick={() => toggleStatus(opt.key)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-colors min-h-[44px] ${
-                    active
-                      ? 'bg-indigo-600 text-white shadow-sm'
-                      : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
-                  }`}
-                >
-                  <span className={`w-3.5 h-3.5 rounded border flex items-center justify-center ${active ? 'bg-white/20 border-white/40' : 'border-slate-300'}`}>
-                    {active && <Check size={10} />}
-                  </span>
-                  {opt.label}
-                </button>
-              );
-            })}
+          {/* Filtre statut multi-sélection (liste déroulante) */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setStatusMenuOpen(v => !v)}
+              className={`flex items-center gap-2 px-3 py-2 bg-white border rounded-lg text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-200 min-h-[44px] ${
+                statusFilter.size > 0 ? 'border-indigo-300 bg-indigo-50/40' : 'border-slate-200'
+              }`}
+              title="Filtrer par statut (multi-sélection)"
+            >
+              <Filter size={14} className="text-slate-400" />
+              Statut{statusFilter.size > 0 ? ` (${statusFilter.size})` : ''}
+              <ChevronDown size={14} className={`text-slate-400 transition-transform ${statusMenuOpen ? 'rotate-180' : ''}`} />
+            </button>
+            {statusMenuOpen && (
+              <>
+                <div className="fixed inset-0 z-20" onClick={() => setStatusMenuOpen(false)} aria-hidden="true" />
+                <div className="absolute z-30 mt-1 w-56 bg-white border border-slate-200 rounded-xl shadow-lg p-1.5 space-y-1">
+                  {STATUS_OPTIONS.map(opt => {
+                    const active = statusFilter.has(opt.key);
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => toggleStatus(opt.key)}
+                        className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors"
+                      >
+                        <span className={`w-4 h-4 rounded border flex items-center justify-center flex-shrink-0 ${active ? 'bg-indigo-600 border-indigo-600 text-white' : 'border-slate-300'}`}>
+                          {active && <Check size={12} />}
+                        </span>
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                  {statusFilter.size > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setStatusFilter(new Set())}
+                      className="w-full text-center px-2.5 py-1.5 rounded-lg text-xs font-medium text-rose-600 hover:bg-rose-50 transition-colors"
+                    >
+                      Réinitialiser
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
           </div>
           <div className="relative w-full sm:w-56">
             <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
@@ -784,10 +718,6 @@ export const ReconciliationTable: React.FC<Props> = ({ data, articles, colisMap,
               <option key={opt.key} value={opt.key}>{opt.label}</option>
             ))}
           </select>
-        </div>
-
-        {/* Filtres enregistrés */}
-        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={handleSaveFilter}
             className="flex items-center gap-1.5 px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold transition-colors min-h-[44px]"
@@ -808,6 +738,8 @@ export const ReconciliationTable: React.FC<Props> = ({ data, articles, colisMap,
             </select>
           )}
         </div>
+
+        {/* Formulaire d'ajout manuel (modale séparée) */}
       </div>
 
       <div className="overflow-auto flex-1 custom-scrollbar">
@@ -819,7 +751,6 @@ export const ReconciliationTable: React.FC<Props> = ({ data, articles, colisMap,
                 <Th label="Statut" k="status" />
                 <Th label="Code Câble" k="code" />
                 <Th label="N° Ordre" k="order" />
-                <Th label="Palette N°" k="palette" />
                 <Th label="Nb Colis" k="nbColis" align="center" />
                 <Th label="Scanné" k="scanned" align="right" />
                 <Th label="Attendu" k="expected" align="right" />
@@ -830,7 +761,7 @@ export const ReconciliationTable: React.FC<Props> = ({ data, articles, colisMap,
             <tbody className="divide-y divide-slate-100">
               {sortedFiltered.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="px-6 py-12 text-center text-slate-400">
+                  <td colSpan={8} className="px-6 py-12 text-center text-slate-400">
                     Aucune donnée pour ce filtre.
                   </td>
                 </tr>
@@ -840,7 +771,7 @@ export const ReconciliationTable: React.FC<Props> = ({ data, articles, colisMap,
                 grouped.map(g => renderGroup(g.label, g.rows))
               )}
             </tbody>
-            {sortedFiltered.length > 0 && (
+             {sortedFiltered.length > 0 && (
               <tfoot className="bg-slate-100 text-xs font-bold sticky bottom-0">
                 <tr>
                   <td colSpan={3} className="px-6 py-3 uppercase tracking-wide text-slate-600">
@@ -889,7 +820,8 @@ export const ReconciliationTable: React.FC<Props> = ({ data, articles, colisMap,
       {editorKey && (
         <ColisEditor
           key={editorKey}
-          locked={locked}
+          hasScan={(data.find(r => rowKey(r) === editorKey)?.scannedQuantity ?? 0) > 0}
+          locked={readOnly}
           lines={(colisMap[editorKey] ?? colisByRow[editorKey] ?? []).map(l => ({
             ...l,
             palette: l.palette ?? paletteForQty(editorKey, l.qtyPerColis),

@@ -12,21 +12,68 @@ const DATA_FILE = path.join(DATA_DIR, 'state.json');
 
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 
-// --- PostgreSQL (optionnel) ---
+// --- PostgreSQL (optionnel) avec reconnexion automatique ---
 let pgPool = null;
 let usePg = false;
-try {
-  const { Pool } = require('pg');
-  pgPool = new Pool({
-    host: process.env.PGHOST || 'localhost',
-    port: process.env.PGPORT || 5432,
-    user: process.env.PGUSER || 'pointagepro',
-    password: process.env.PGPASSWORD || 'pointagepro_pass',
-    database: process.env.PGDATABASE || 'pointagepro_db',
-    max: 5,
-    idleTimeoutMillis: 10000,
-  });
-  // Test de connexion asynchrone
+let pgConnecting = false;
+
+const PG_CONFIG = {
+  host: process.env.PGHOST || 'localhost',
+  port: process.env.PGPORT || 5432,
+  user: process.env.PGUSER || 'pointagepro',
+  password: process.env.PGPASSWORD || 'pointagepro_pass',
+  database: process.env.PGDATABASE || 'pointagepro_db',
+  max: 5,
+  idleTimeoutMillis: 10000,
+};
+
+function createPgPool() {
+  try {
+    const { Pool } = require('pg');
+    const pool = new Pool(PG_CONFIG);
+    pool.on('error', (err) => {
+      console.error('[DB] Erreur pool PostgreSQL inattendue:', err.message);
+      if (!pgConnecting) schedulePgReconnect();
+    });
+    return pool;
+  } catch (e) {
+    console.warn('[DB] module pg absent, fallback fichier.');
+    return null;
+  }
+}
+
+function schedulePgReconnect() {
+  if (pgConnecting) return;
+  pgConnecting = true;
+  usePg = false;
+  console.log('[DB] Tentative de reconnexion PostgreSQL...');
+  const attempt = () => {
+    if (pgPool) {
+      try { pgPool.end(); } catch {}
+    }
+    pgPool = createPgPool();
+    if (!pgPool) {
+      pgConnecting = false;
+      return;
+    }
+    pgPool.query('SELECT 1')
+      .then(() => {
+        usePg = true;
+        pgConnecting = false;
+        console.log('[DB] PostgreSQL reconnecté ✓');
+        ensureSchema();
+      })
+      .catch((e) => {
+        console.warn('[DB] Reconnexion échouée, nouvel essai dans 5s:', e.message);
+        setTimeout(attempt, 5000);
+      });
+  };
+  attempt();
+}
+
+// Initialisation PostgreSQL
+pgPool = createPgPool();
+if (pgPool) {
   pgPool.query('SELECT 1')
     .then(() => {
       usePg = true;
@@ -35,13 +82,13 @@ try {
     })
     .catch((e) => {
       usePg = false;
-      console.warn('[DB] PostgreSQL indisponible, fallback fichier:', e.message);
+      console.warn('[DB] PostgreSQL indisponible au démarrage, fallback fichier:', e.message);
+      schedulePgReconnect();
     });
-} catch (e) {
-  console.warn('[DB] module pg absent, fallback fichier.');
 }
 
 async function ensureSchema() {
+  if (!usePg || !pgPool) return;
   try {
     await pgPool.query(`
       CREATE TABLE IF NOT EXISTS sync_entities (
@@ -62,6 +109,24 @@ function emptyState() {
   return { sessions: [], articles: [], clients: [], expediteurs: [], updatedAt: Date.now() };
 }
 
+// Mutex de persistance fichier : sérialise les lectures/modifications/écritures
+// pour éviter les écrasements (deux requêtes concurrentes qui se marchent dessus).
+// Verrou RÉENTRANT : un appel imbriqué (ex: getEntity dans upsertSessionMerged)
+// s'exécute directement sans attendre son propre verrou (pas de deadlock).
+let fileLock = Promise.resolve();
+let lockHeld = false;
+function withFileLock(fn) {
+  if (lockHeld) return Promise.resolve().then(fn, fn);
+  const run = fileLock
+    .then(() => { lockHeld = true; return fn(); })
+    .then(
+      (v) => { lockHeld = false; return v; },
+      (e) => { lockHeld = false; throw e; }
+    );
+  fileLock = run.then(() => {}, () => {});
+  return run;
+}
+
 // Lecture de l'état complet
 async function loadState() {
   if (usePg && pgPool) {
@@ -79,6 +144,8 @@ async function loadState() {
       return state;
     } catch (e) {
       console.error('[DB] load échec, fallback fichier:', e.message);
+      usePg = false;
+      schedulePgReconnect();
     }
   }
   // Fallback fichier
@@ -102,18 +169,22 @@ async function upsertEntity(type, payload) {
       return;
     } catch (e) {
       console.error('[DB] upsert échec, fallback fichier:', e.message);
+      usePg = false;
+      schedulePgReconnect();
     }
   }
-  // Fallback fichier
-  const state = await loadState();
-  const key = type === 'session' ? 'sessions'
-            : type === 'article' ? 'articles'
-            : type === 'client' ? 'clients'
-            : 'expediteurs';
-  const arr = state[key];
-  const idx = arr.findIndex((x) => x.id === payload.id);
-  if (idx >= 0) arr[idx] = payload; else arr.push(payload);
-  saveState(state);
+  // Fallback fichier (sous mutex : lecture → modification → écriture atomique)
+  return withFileLock(async () => {
+    const state = await loadState();
+    const key = type === 'session' ? 'sessions'
+              : type === 'article' ? 'articles'
+              : type === 'client' ? 'clients'
+              : 'expediteurs';
+    const arr = state[key];
+    const idx = arr.findIndex((x) => x.id === payload.id);
+    if (idx >= 0) arr[idx] = payload; else arr.push(payload);
+    saveState(state);
+  });
 }
 
 async function deleteEntity(type, id) {
@@ -121,15 +192,91 @@ async function deleteEntity(type, id) {
     try {
       await pgPool.query('DELETE FROM sync_entities WHERE entity_type = $1 AND id = $2', [type, id]);
       return;
-    } catch (e) { console.error('[DB] delete échec:', e.message); }
+    } catch (e) { console.error('[DB] delete échec:', e.message); usePg = false; schedulePgReconnect(); }
   }
-  const state = await loadState();
-  const key = type === 'session' ? 'sessions'
-            : type === 'article' ? 'articles'
-            : type === 'client' ? 'clients'
-            : 'expediteurs';
-  state[key] = state[key].filter((x) => x.id !== id);
-  saveState(state);
+  return withFileLock(async () => {
+    const state = await loadState();
+    const key = type === 'session' ? 'sessions'
+              : type === 'article' ? 'articles'
+              : type === 'client' ? 'clients'
+              : 'expediteurs';
+    state[key] = state[key].filter((x) => x.id !== id);
+    saveState(state);
+  });
+}
+
+// Lecture d'une seule entité (pour la fusion des sessions)
+async function getEntity(type, id) {
+  if (usePg && pgPool) {
+    try {
+      const res = await pgPool.query('SELECT data FROM sync_entities WHERE entity_type = $1 AND id = $2', [type, id]);
+      return res.rows.length ? res.rows[0].data : null;
+    } catch (e) {
+      console.error('[DB] getEntity échec:', e.message);
+      usePg = false;
+      schedulePgReconnect();
+    }
+  }
+  return withFileLock(async () => {
+    try {
+      const state = await loadState();
+      const key = type === 'session' ? 'sessions'
+                : type === 'article' ? 'articles'
+                : type === 'client' ? 'clients'
+                : 'expediteurs';
+      return (state[key] || []).find((x) => x.id === id) || null;
+    } catch (e) {
+      return null;
+    }
+  });
+}
+
+// Upsert d'une session avec FUSION côté serveur :
+//  - scannedItems  → union unique par id (deux téléphones qui scannent en même
+//                    temps ne perdent jamais un scan), moins les ids supprimés
+//                    (_pruneScanIds fournis par le client lors d'une édition).
+//  - invoiceItems  → union par id moins les ids supprimés (_pruneInvoiceIds).
+//  - colis         → fusion par clé (local et distant).
+//  - en-tête/état  → dernier écrit gagne (payload entrant).
+// Les _prune* ne sont pas stockés dans l'entité mais sont REPROPAGÉS dans le
+// payload diffusé en SSE : les autres clients appliquent la même suppression et
+// ne voient jamais la ligne/scan supprimé « ressusciter » (édition = modification
+// et non ajout pour tous).
+async function upsertSessionMerged(payload) {
+  const pruneScanIds = Array.isArray(payload._pruneScanIds) ? payload._pruneScanIds : [];
+  const pruneInvoiceIds = Array.isArray(payload._pruneInvoiceIds) ? payload._pruneInvoiceIds : [];
+  const op = async () => {
+    const stored = await getEntity('session', payload.id);
+    let merged = payload;
+    if (stored) {
+      const scanMap = new Map();
+      (Array.isArray(stored.scannedItems) ? stored.scannedItems : []).forEach((s) => scanMap.set(s.id, s));
+      pruneScanIds.forEach((id) => scanMap.delete(id));
+      (Array.isArray(payload.scannedItems) ? payload.scannedItems : []).forEach((s) => scanMap.set(s.id, s));
+
+      const invMap = new Map();
+      (Array.isArray(stored.invoiceItems) ? stored.invoiceItems : []).forEach((i) => invMap.set(i.id, i));
+      pruneInvoiceIds.forEach((id) => invMap.delete(id));
+      (Array.isArray(payload.invoiceItems) ? payload.invoiceItems : []).forEach((i) => invMap.set(i.id, i));
+
+      merged = {
+        ...payload,
+        scannedItems: Array.from(scanMap.values()),
+        invoiceItems: Array.from(invMap.values()),
+        colis: { ...(stored.colis || {}), ...(payload.colis || {}) },
+      };
+    }
+    const broadcast = { ...merged };
+    delete broadcast._pruneScanIds;
+    delete broadcast._pruneInvoiceIds;
+    if (pruneScanIds.length > 0) broadcast._pruneScanIds = pruneScanIds;
+    if (pruneInvoiceIds.length > 0) broadcast._pruneInvoiceIds = pruneInvoiceIds;
+    delete merged._pruneScanIds;
+    delete merged._pruneInvoiceIds;
+    await upsertEntity('session', merged);
+    return broadcast;
+  };
+  return (usePg && pgPool) ? op() : withFileLock(op);
 }
 
 function saveState(state) {
@@ -179,23 +326,38 @@ app.get('/api/sync', async (req, res) => {
 
 // POST /api/sync : push delta
 app.post('/api/sync', async (req, res) => {
-  const { type, payload } = req.body || {};
+  const { type, payload, source } = req.body || {};
   try {
+    let broadcastPayload = payload;
     if (type === 'full' && payload) {
       // Remplacement complet (utilise upsert pour chaque entité)
       if (payload.sessions) for (const s of payload.sessions) await upsertEntity('session', s);
       if (payload.articles) for (const a of payload.articles) await upsertEntity('article', a);
       if (payload.clients) for (const c of payload.clients) await upsertEntity('client', c);
       if (payload.expediteurs) for (const e of payload.expediteurs) await upsertEntity('expediteur', e);
+    } else if (type === 'session' && payload && payload.id) {
+      // Fusion serveur : union par id des scans/colis (jamais de perte en concurrence)
+      broadcastPayload = await upsertSessionMerged(payload);
     } else if (TYPE_MAP[type] && payload && payload.id) {
+      // Garde anti-corruption : un article sans 'code' fait planter la fusion
+      // client (getArticleByCode) et provoque un écran blanc.
+      if (type === 'article' && typeof payload.code !== 'string') {
+        return res.status(400).json({ error: "Article sans champ 'code' : import invalide" });
+      }
       await upsertEntity(type, payload);
     } else if (type === 'session-deleted' && payload && payload.id) {
       await deleteEntity('session', payload.id);
+    } else if (type === 'article-deleted' && payload && payload.id) {
+      await deleteEntity('article', payload.id);
+    } else if (type === 'client-deleted' && payload && payload.id) {
+      await deleteEntity('client', payload.id);
+    } else if (type === 'expediteur-deleted' && payload && payload.id) {
+      await deleteEntity('expediteur', payload.id);
     } else {
       return res.status(400).json({ error: 'Type inconnu ou payload manquant' });
     }
     const updatedAt = Date.now();
-    sseBroadcast('sync', { type, payload, updatedAt });
+    sseBroadcast('sync', { type, payload: broadcastPayload, updatedAt, source: source || null });
     res.json({ ok: true, updatedAt, db: usePg ? 'postgres' : 'file' });
   } catch (e) {
     console.error('POST /api/sync err:', e);
@@ -220,21 +382,35 @@ app.get('/api/events', (req, res) => {
     'Access-Control-Allow-Origin': '*',
   });
   res.write('retry: 3000\n\n');
+  // Heartbeat : évite les coupures silencieuses des réseaux mobiles (APK Android)
+  const ping = setInterval(() => {
+    try {
+      res.write(': ping\n\n');
+    } catch { /* ignore */ }
+  }, 15000);
   clients.add(res);
-  req.on('close', () => clients.delete(res));
-});
-
-// Fallback SPA (uniquement en mode standalone)
-if (SERVE_STATIC) {
-  app.get('/*splat', (req, res) => {
-    res.sendFile(path.join(__dirname, 'dist', 'index.html'));
+  req.on('close', () => {
+    clients.delete(res);
+    clearInterval(ping);
   });
-}
+  req.on('error', () => {
+    clients.delete(res);
+    clearInterval(ping);
+  });
+});
 
 // Healthcheck
 app.get('/api/health', (req, res) => {
   res.json({ ok: true, db: usePg ? 'postgres' : 'file', time: Date.now() });
 });
+
+// Fallback SPA (uniquement en mode standalone) — n'intercepte jamais /api/*
+if (SERVE_STATIC) {
+  app.get('/*splat', (req, res) => {
+    if (req.path.startsWith('/api')) return res.status(404).json({ error: 'Not found' });
+    res.sendFile(path.join(__dirname, 'dist', 'index.html'));
+  });
+}
 
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`PointagePro serveur de synchro sur http://0.0.0.0:${PORT}`);

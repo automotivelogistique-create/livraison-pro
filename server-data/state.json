@@ -1,35 +1,51 @@
-{
-  "sessions": [
-    {
-      "id": "SES-TEST",
-      "client": "TestClient",
-      "date": "2026-01-01",
-      "invoiceItems": [],
-      "scannedItems": []
-    },
-    {
-      "id": "SES-PG1",
-      "client": "ClientPG",
-      "date": "2026-02-01",
-      "invoiceItems": [],
-      "scannedItems": []
-    },
-    {
-      "id": "SES-PG2",
-      "client": "ClientPG2",
-      "date": "2026-02-02",
-      "invoiceItems": [],
-      "scannedItems": []
-    }
-  ],
-  "articles": [
-    {
-      "id": "ART-1",
-      "code": "CAB-001",
-      "weight": 2.5
-    }
-  ],
-  "clients": [],
-  "expediteurs": [],
-  "updatedAt": 1787074685223
+﻿{
+    "sessions":  [
+                     {
+                         "id":  "SES-TEST",
+                         "client":  "TestClient",
+                         "date":  "2026-01-01",
+                         "invoiceItems":  [
+
+                                          ],
+                         "scannedItems":  [
+
+                                          ]
+                     },
+                     {
+                         "id":  "SES-PG1",
+                         "client":  "ClientPG",
+                         "date":  "2026-02-01",
+                         "invoiceItems":  [
+
+                                          ],
+                         "scannedItems":  [
+
+                                          ]
+                     },
+                     {
+                         "id":  "SES-PG2",
+                         "client":  "ClientPG2",
+                         "date":  "2026-02-02",
+                         "invoiceItems":  [
+
+                                          ],
+                         "scannedItems":  [
+
+                                          ]
+                     }
+                 ],
+    "articles":  [
+                     {
+                         "id":  "ART-1",
+                         "code":  "CAB-001",
+                         "weight":  2.5
+                     }
+                 ],
+    "clients":  [
+
+                ],
+    "expediteurs":  [
+
+                    ],
+    "updatedAt":  1787131557424
 }

@@ -1,13 +1,67 @@
 // Client de synchronisation PointagePro (mode serveur / OptiPick-style)
-// Lit l'URL du serveur depuis localStorage (configurable dans l'UI).
+// File de push séquentielle (aucune perte même en scan ultra-rapide),
+// reconnexion SSE automatique avec re-pull, check de santé pour l'UI.
 import { DeliverySession, Article, Client, Expediteur } from '../types';
 
 const SERVER_URL_KEY = 'pointagepro_server_url';
 const SYNC_ENABLED_KEY = 'pointagepro_sync_enabled';
+const PENDING_KEY = 'pointagepro_pending_push_v1';
+
+// Gestion du cycle de vie Capacitor (reconnexion à la reprise)
+let capacitorAppStateListener: (() => void) | null = null;
+
+export function setupCapacitorAppStateListener(onResume: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  try {
+    const Capacitor = (window as any).Capacitor;
+    if (Capacitor?.isNativePlatform?.() && Capacitor.App) {
+      // Supprimer l'ancien listener s'il existe
+      if (capacitorAppStateListener) {
+        capacitorAppStateListener();
+      }
+      capacitorAppStateListener = Capacitor.App.addListener('appStateChange', ({ isActive }: { isActive: boolean }) => {
+        if (isActive) {
+          console.log('[Sync] App reprise (foreground) → reconnexion');
+          onResume();
+        }
+      });
+      // Retourner la fonction de nettoyage
+      return () => {
+        if (capacitorAppStateListener) {
+          capacitorAppStateListener();
+          capacitorAppStateListener = null;
+        }
+      };
+    }
+  } catch (e) {
+    // Capacitor non disponible (mode web)
+  }
+  return () => {};
+}
+
+export function normalizeServerUrl(input: string): string {
+  if (!input) return '';
+  let cleaned = input.trim();
+  cleaned = cleaned.replace(/\/+$/, ''); // Supprime les / finaux
+  if (!/^https?:\/\//i.test(cleaned)) {
+    cleaned = 'http://' + cleaned;
+  }
+  try {
+    const parsed = new URL(cleaned);
+    // Si aucun port n'est spécifié (et qu'il n'y a pas de sous-domaine/path spécifique), ajouter :3025 par défaut
+    if (!parsed.port && parsed.hostname !== 'localhost' && !cleaned.includes(':', cleaned.indexOf('//') + 2)) {
+      cleaned = `${parsed.protocol}//${parsed.hostname}:3025${parsed.pathname === '/' ? '' : parsed.pathname}`;
+    }
+  } catch {
+    /* ignore parse errors */
+  }
+  return cleaned;
+}
 
 export function getServerUrl(): string {
   try {
-    return localStorage.getItem(SERVER_URL_KEY) || '';
+    const raw = localStorage.getItem(SERVER_URL_KEY) || '';
+    return normalizeServerUrl(raw);
   } catch {
     return '';
   }
@@ -15,10 +69,39 @@ export function getServerUrl(): string {
 
 export function setServerUrl(url: string) {
   try {
-    localStorage.setItem(SERVER_URL_KEY, url.trim());
+    const normalized = normalizeServerUrl(url);
+    localStorage.setItem(SERVER_URL_KEY, normalized);
   } catch {
     /* ignore */
   }
+}
+
+// Tente de détecter automatiquement l'adresse IP du serveur sur le réseau local
+export async function autoDetectServerUrl(): Promise<string | null> {
+  const candidates: string[] = [];
+
+  // 1. IP / Hostname courant de la page (si accès via navigateur local)
+  if (typeof window !== 'undefined' && window.location && window.location.hostname) {
+    const host = window.location.hostname;
+    if (host !== 'localhost' && host !== '127.0.0.1') {
+      candidates.push(`http://${host}:3025`);
+    }
+  }
+
+  // 2. Fallbacks locaux standards
+  candidates.push('http://localhost:3025');
+  candidates.push('http://127.0.0.1:3025');
+
+  for (const cand of candidates) {
+    try {
+      const res = await checkServerHealth(cand);
+      if (res.ok) return cand;
+    } catch {
+      /* continue */
+    }
+  }
+
+  return null;
 }
 
 export function isSyncEnabled(): boolean {
@@ -54,16 +137,19 @@ export async function pullState(baseUrl: string): Promise<SyncState | null> {
     const res = await fetch(`${url}/api/sync`, { signal: ctrl.signal });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return await res.json();
+  } catch {
+    return null;
   } finally {
     clearTimeout(timer);
   }
 }
 
-// Push d'un delta vers le serveur
+// Push d'un delta vers le serveur (retourne false si échec réseau)
 export async function pushDelta(
   baseUrl: string,
-  type: 'session' | 'article' | 'client' | 'expediteur' | 'full',
-  payload: any
+  type: 'session' | 'article' | 'client' | 'expediteur' | 'full' | 'session-deleted' | 'article-deleted' | 'client-deleted' | 'expediteur-deleted',
+  payload: any,
+  clientId?: string
 ): Promise<boolean> {
   const url = baseUrl.replace(/\/$/, '');
   const ctrl = new AbortController();
@@ -72,7 +158,7 @@ export async function pushDelta(
     const res = await fetch(`${url}/api/sync`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ type, payload }),
+      body: JSON.stringify({ type, payload, source: clientId || undefined }),
       signal: ctrl.signal,
     });
     return res.ok;
@@ -83,42 +169,247 @@ export async function pushDelta(
   }
 }
 
+// Test de connexion (bouton de diagnostic dans les Paramètres)
+export async function checkServerHealth(
+  baseUrl: string
+): Promise<{ ok: boolean; latencyMs: number; db?: string; error?: string }> {
+  const url = baseUrl.replace(/\/$/, '');
+  const start = performance.now();
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 5000);
+  try {
+    const res = await fetch(`${url}/api/health`, { signal: ctrl.signal });
+    const latencyMs = Math.round(performance.now() - start);
+    if (!res.ok) return { ok: false, latencyMs, error: `HTTP ${res.status}` };
+    const data = await res.json();
+    return { ok: true, latencyMs, db: data.db };
+  } catch (e: any) {
+    const latencyMs = Math.round(performance.now() - start);
+    return {
+      ok: false,
+      latencyMs,
+      error: e && e.name === 'AbortError' ? 'Délai dépassé (5 s)' : e && e.message ? e.message : 'Erreur réseau',
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ============================================================================
+// FILE DE PUSH SÉQUENTIELLE
+//  - session   : UNE SEULE entrée par session (dernier snapshot complet gagne)
+//                + suppression de scans/lignes via _prune* jusqu'à envoi réussi.
+//  - autres    : une entrée par (type, id), traitée dans l'ordre, aucune perte.
+//  - en cas d'échec réseau : les entrées restent en attente et sont renvoyées
+//    au prochain flush (événement "online" / reconnexion SSE / prochain push).
+//  - les entrées en attente sont persistées en localStorage (survit au redémarrage).
+// ============================================================================
+let ctxUrl = '';
+let ctxClientId = '';
+let flushRunning = false;
+
+const sessionSnapshots = new Map<string, any>();
+const pruneStore = new Map<string, { scanIds: Set<string>; invoiceIds: Set<string> }>();
+let entityQueue: { key: string; type: string; payload: any }[] = [];
+
+function persistPending() {
+  try {
+    const data = {
+      sessions: Array.from(sessionSnapshots.entries()).map(([id, payload]) => ({ id, payload })),
+      prunes: Array.from(pruneStore.entries()).map(([id, p]) => ({
+        id,
+        scanIds: Array.from(p.scanIds),
+        invoiceIds: Array.from(p.invoiceIds),
+      })),
+      entities: entityQueue,
+    };
+    localStorage.setItem(PENDING_KEY, JSON.stringify(data));
+  } catch {
+    /* ignore */
+  }
+}
+
+function restorePending() {
+  try {
+    const raw = localStorage.getItem(PENDING_KEY);
+    if (!raw) return;
+    const data = JSON.parse(raw);
+    if (!data || typeof data !== 'object') return;
+    (data.sessions || []).forEach((s: any) => {
+      if (s && s.id && s.payload) sessionSnapshots.set(s.id, s.payload);
+    });
+    (data.prunes || []).forEach((p: any) => {
+      if (!p || !p.id) return;
+      pruneStore.set(p.id, {
+        scanIds: new Set(p.scanIds || []),
+        invoiceIds: new Set(p.invoiceIds || []),
+      });
+    });
+    if (Array.isArray(data.entities)) entityQueue = data.entities;
+  } catch {
+    /* ignore */
+  }
+}
+
+try {
+  restorePending();
+} catch {
+  /* ignore */
+}
+
+export function setPushContext(url: string, clientId: string) {
+  if (url) ctxUrl = url;
+  if (clientId) ctxClientId = clientId;
+}
+
+// Enregistre la suppression de scans/lignes de facture pour la prochaine
+// poussée de la session : empêche la résurrection d'éléments supprimés.
+export function addSessionPrunes(
+  sessionId: string,
+  scanIds: string[] = [],
+  invoiceIds: string[] = []
+) {
+  if (!sessionId) return;
+  let p = pruneStore.get(sessionId);
+  if (!p) {
+    p = { scanIds: new Set(), invoiceIds: new Set() };
+    pruneStore.set(sessionId, p);
+  }
+  scanIds.forEach((id) => p && p.scanIds.add(id));
+  invoiceIds.forEach((id) => p && p.invoiceIds.add(id));
+  persistPending();
+}
+
+// Enfile un push. Pour 'session', le dernier snapshot complet remplace le
+// précédent (pas de perte de cohérence). Pour les autres types, coalescence
+// par (type, id) : jamais un push écrasé par le suivant.
+export function enqueuePush(type: string, payload: any, url?: string, clientId?: string) {
+  if (url) ctxUrl = url;
+  if (clientId) ctxClientId = clientId;
+  if (!ctxUrl) return;
+  if (type === 'session') {
+    sessionSnapshots.set(payload.id, payload);
+  } else {
+    const key = `${type}:${payload && payload.id ? payload.id : 'g'}`;
+    const idx = entityQueue.findIndex((e) => e.key === key);
+    const entry = { key, type, payload };
+    if (idx >= 0) entityQueue[idx] = entry;
+    else entityQueue.push(entry);
+  }
+  persistPending();
+  flushNow();
+}
+
+// Envoie tout ce qui est en attente, dans l'ordre, sans doublon d'exécution.
+export async function flushNow(): Promise<void> {
+  if (flushRunning || !ctxUrl) return;
+  flushRunning = true;
+  try {
+    for (const [sid, snapshot] of Array.from(sessionSnapshots.entries())) {
+      const prunes = pruneStore.get(sid);
+      let payload = snapshot;
+      if (prunes && (prunes.scanIds.size > 0 || prunes.invoiceIds.size > 0)) {
+        payload = {
+          ...snapshot,
+          _pruneScanIds: Array.from(prunes.scanIds),
+          _pruneInvoiceIds: Array.from(prunes.invoiceIds),
+        };
+      }
+      const ok = await pushDelta(ctxUrl, 'session', payload, ctxClientId);
+      if (ok) {
+        sessionSnapshots.delete(sid);
+        pruneStore.delete(sid);
+      } else {
+        break; // réseau indisponible : on retentera au prochain flush
+      }
+    }
+    while (entityQueue.length > 0) {
+      const entry = entityQueue[0];
+      const ok = await pushDelta(ctxUrl, entry.type as any, entry.payload, ctxClientId);
+      if (!ok) break;
+      entityQueue.shift();
+    }
+  } finally {
+    flushRunning = false;
+    persistPending();
+  }
+}
+
+// Retour au réseau : on renvoie immédiatement ce qui était en attente.
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => { flushNow(); });
+}
+
+// ============================================================================
 // SSE : écoute les événements de synchro en temps réel
+//  - anti-écho : ignore les événements provenant de CE client (source === clientId)
+//  - reconnexion automatique + onReconnect() pour re-pull au rétablissement
+// ============================================================================
 export function subscribeSSE(
   baseUrl: string,
-  onSync: (data: { type: string; payload: any }) => void,
-  onStatus?: (connected: boolean) => void
+  onSync: (data: { type: string; payload: any; source?: string }) => void,
+  opts?: {
+    onStatus?: (connected: boolean) => void;
+    onReconnect?: () => void;
+    clientId?: string;
+    onResume?: () => void; // Appelé au retour en foreground (Capacitor)
+  }
 ): () => void {
   const url = baseUrl.replace(/\/$/, '');
   let es: EventSource | null = null;
   let stopped = false;
+  let wasOpen = false;
 
   const connect = () => {
     if (stopped) return;
     try {
-      es = new EventSource(`${url}/api/events`);
-      es.addEventListener('open', () => onStatus && onStatus(true));
+      const qs = opts?.clientId ? `?client=${encodeURIComponent(opts.clientId)}` : '';
+      es = new EventSource(`${url}/api/events${qs}`);
+      es.addEventListener('open', () => {
+        const reconnected = wasOpen;
+        wasOpen = true;
+        opts?.onStatus && opts.onStatus(true);
+        if (reconnected) opts?.onReconnect && opts.onReconnect();
+      });
       es.addEventListener('sync', (e: any) => {
         try {
           const data = JSON.parse(e.data);
-          onSync(data);
+          if (data && data.source && opts?.clientId && data.source === opts.clientId) return;
+          if (data && typeof data === 'object' && typeof onSync === 'function') onSync(data);
         } catch {
           /* ignore */
         }
       });
       es.addEventListener('error', () => {
-        onStatus && onStatus(false);
-        // EventSource se reconnecte automatiquement
+        opts?.onStatus && opts.onStatus(false);
+        // EventSource se reconnecte automatiquement (retry: 3000)
       });
     } catch {
-      onStatus && onStatus(false);
+      opts?.onStatus && opts.onStatus(false);
     }
   };
 
   connect();
 
+  // Écouter le cycle de vie Capacitor pour forcer la reconnexion au retour en foreground
+  const unsubscribeCapacitor = setupCapacitorAppStateListener(() => {
+    // Forcer la reconnexion SSE + flush de la file d'attente
+    if (es) {
+      try { es.close(); } catch {}
+    }
+    connect();
+    opts?.onResume && opts.onResume();
+  });
+
   return () => {
     stopped = true;
     if (es) es.close();
+    unsubscribeCapacitor();
   };
+}
+
+// Reconnexion manuelle (ex: après changement d'IP serveur)
+export function forceReconnect() {
+  // Cette fonction sera appelée via le hook useEffect dans App.tsx
+  // L'implémentation réelle se fait via le cleanup/recreate du subscribeSSE
 }

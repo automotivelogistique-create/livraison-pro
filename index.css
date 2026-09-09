@@ -13,7 +13,7 @@
 
 /* Touch-friendly tap highlights */
 button, select, input, [role="button"] {
-  -webkit-tap-highlight-color: rgba(99, 102, 241, 0.3);
+  -webkit-tap-highlight-color: rgba(29, 97, 231, 0.3);
 }
 
 /* Ensure proper scrolling in Capacitor WebView */
@@ -22,11 +22,21 @@ html, body, #root {
   width: 100%;
   overflow: auto;
   -webkit-overflow-scrolling: touch;
+  background-color: #F4F7FB;
 }
 
 /* Prevent overscroll bounce on iOS */
 html, body {
   overscroll-behavior: none;
+}
+
+/* Fade-in animation for dropdowns */
+@keyframes fade-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.animate-fade-in {
+  animation: fade-in 0.15s ease-out;
 }
 
 /* Custom scrollbar for table containers */
@@ -35,7 +45,7 @@ html, body {
   height: 8px;
 }
 .custom-scrollbar::-webkit-scrollbar-track {
-  background: #f1f5f9; 
+  background: #eef2f7; 
 }
 .custom-scrollbar::-webkit-scrollbar-thumb {
   background: #cbd5e1; 
@@ -43,4 +53,57 @@ html, body {
 }
 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
   background: #94a3b8; 
+}
+
+/* Pointage Pro Design System Utilities */
+@layer utilities {
+  .pp-sidebar-item {
+    @apply flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all min-h-[44px] text-slate-700 hover:bg-white;
+  }
+  .pp-sidebar-item-active {
+    @apply bg-pp-sidebarActive text-pp-sidebarBorder font-semibold border-l-[3px] border-pp-sidebarBorder;
+  }
+  .pp-btn-new-scan {
+    @apply w-full flex items-center justify-center gap-2 px-4 py-3 bg-pp-scanBtn hover:bg-black text-white rounded-xl text-sm font-semibold transition-colors min-h-[44px];
+  }
+  .pp-btn-primary {
+    @apply flex items-center justify-center gap-2 px-4 py-2.5 bg-pp-primaryBtn hover:bg-pp-primaryBtnHover text-white rounded-xl text-sm font-semibold transition-colors min-h-[44px];
+  }
+  .pp-btn-white {
+    @apply flex items-center justify-center gap-2 px-4 py-2.5 bg-white hover:bg-slate-100 text-slate-800 rounded-xl text-sm font-semibold border border-slate-200 transition-colors min-h-[44px];
+  }
+  .pp-btn-export {
+    @apply flex items-center justify-center gap-1.5 px-3 py-1.5 bg-pp-exportGreen hover:bg-pp-exportGreenHover text-white rounded-lg text-xs font-semibold transition-colors min-h-[44px];
+  }
+  .pp-table-header {
+    @apply bg-pp-tableHeader;
+  }
+  .pp-stat-card {
+    @apply bg-white rounded-2xl shadow-sm border border-slate-200 p-5 flex flex-col items-center text-center gap-3 min-h-[120px] justify-center;
+  }
+  .pp-badge-pill {
+    @apply inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold whitespace-nowrap;
+  }
+  .pp-status-attente {
+    @apply pp-badge-pill bg-blue-50 text-blue-700 border border-blue-200;
+  }
+  .pp-status-cours {
+    @apply pp-badge-pill bg-amber-50 text-amber-700 border border-amber-200;
+  }
+  .pp-status-termine {
+    @apply pp-badge-pill bg-emerald-50 text-emerald-700 border border-emerald-200;
+  }
+  .pp-count-pill {
+    @apply inline-flex items-center px-3 py-1.5 rounded-lg bg-white/10 text-white text-xs font-semibold min-h-[44px];
+  }
+  .pp-link-header {
+    @apply text-xs font-medium text-slate-300 hover:text-white transition-colors cursor-pointer;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
 }

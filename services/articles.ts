@@ -34,8 +34,29 @@ export const saveArticles = (articles: Article[]): void => {
   }
 };
 
-export const getArticleByCode = (articles: Article[], code: string): Article | undefined =>
-  articles.find(a => a.code.toUpperCase() === code.trim().toUpperCase());
+export const updateArticle = (id: string, data: Partial<Article>): Article | null => {
+  const articles = loadArticles();
+  const idx = articles.findIndex(a => a.id === id);
+  if (idx < 0) return null;
+  const updated = { ...articles[idx], ...data, id };
+  articles[idx] = updated;
+  saveArticles(articles);
+  return updated;
+};
+
+export const deleteArticle = (id: string): boolean => {
+  const articles = loadArticles();
+  const next = articles.filter(a => a.id !== id);
+  if (next.length === articles.length) return false;
+  saveArticles(next);
+  return true;
+};
+
+export const getArticleByCode = (articles: Article[], code: string): Article | undefined => {
+  const target = String(code ?? '').trim().toUpperCase();
+  if (!target) return undefined;
+  return articles.find(a => a && String(a.code ?? '').trim().toUpperCase() === target);
+};
 
 export const formatWeight = (w: number): string =>
   `${w.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} kg`;

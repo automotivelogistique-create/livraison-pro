@@ -34,6 +34,7 @@ export interface DeliverySession {
   expediteurId?: string;
   prepareBy?: string;
   closed?: boolean;
+  lastScanAt?: number; // timestamp dernier scan dans cette session
   invoiceItems: InvoiceItem[];
   scannedItems: ScannedItem[];
   colis?: Record<string, ColisGroupLine[]>;
