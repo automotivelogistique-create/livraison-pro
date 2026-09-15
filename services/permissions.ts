@@ -17,7 +17,7 @@ export type Permission =
   | 'MANAGE_SERVER'
   | 'MANAGE_USERS';
 
-const ROLE_PERMISSIONS: Record<'admin' | 'user', Permission[]> = {
+export const ROLE_PERMISSIONS: Record<'admin' | 'user', Permission[]> = {
   admin: [
     'VIEW_SESSIONS',
     'CREATE_SESSION',

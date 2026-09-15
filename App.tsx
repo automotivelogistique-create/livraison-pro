@@ -63,6 +63,8 @@ import {
   autoDetectServerUrl,
   SyncState,
   setupCapacitorAppStateListener,
+  broadcastLocalSync,
+  subscribeLocalSync,
 } from './services/sync';
 import {
   ensureDefaultAdmin,
@@ -82,6 +84,28 @@ import { can } from './services/permissions';
 type View = 'HOME' | 'SESSION_LIST' | 'SCAN_LIST' | 'SESSION';
 
 const ALL_PALETTES = 'TOUTES';
+
+const ACTIVE_SESSION_KEY = 'pointagepro_active_session_id';
+
+const loadActiveSessionId = (): string | null => {
+  try {
+    return localStorage.getItem(ACTIVE_SESSION_KEY);
+  } catch {
+    return null;
+  }
+};
+
+const saveActiveSessionId = (id: string | null) => {
+  try {
+    if (id) {
+      localStorage.setItem(ACTIVE_SESSION_KEY, id);
+    } else {
+      localStorage.removeItem(ACTIVE_SESSION_KEY);
+    }
+  } catch {
+    /* ignore */
+  }
+};
 
 const isNativeApp = (): boolean => !!(window as any).Capacitor?.isNativePlatform?.();
 
@@ -144,7 +168,7 @@ function App() {
   const isMobile = useIsMobile();
   const [view, setView] = useState<View>('HOME');
   const [sessions, setSessions] = useState<DeliverySession[]>(loadSessions);
-  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(() => loadActiveSessionId());
   const [currentPalette, setCurrentPalette] = useState<string>('');
   const [manualFormOpen, setManualFormOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -216,18 +240,24 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     }
   }, []);
   // Identifiant unique de ce client (anti-écho SSE + suivi côté serveur)
-  const clientIdRef = useRef<string>(() => {
-    try {
-      let id = localStorage.getItem('pointagepro_client_id');
-      if (!id) {
-        id = `client-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-        localStorage.setItem('pointagepro_client_id', id);
+  const clientIdRef = useRef<string | null>(null);
+
+  // Initialize clientIdRef on mount
+  useEffect(() => {
+    if (clientIdRef.current === null) {
+      try {
+        let id = localStorage.getItem('pointagepro_client_id');
+        if (!id) {
+          id = `client-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+          localStorage.setItem('pointagepro_client_id', id);
+        }
+        clientIdRef.current = id;
+      } catch {
+        clientIdRef.current = `client-${Date.now()}`;
       }
-      return id;
-    } catch {
-      return `client-${Date.now()}`;
     }
-  });
+  }, []);
+
   // Marqueur « l'utilisateur vient de modifier la session active » → push temps réel
   const viewDirtyRef = useRef(false);
   const activeSessionIdRef = useRef<string | null>(null);
@@ -349,6 +379,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
           if (activeSessionIdRef.current === payload.id) {
             setView('LIST');
             setActiveSessionId(null);
+            saveActiveSessionId(null);
           }
         } else if (type === 'article' && payload) {
           setArticles((prev) => mergeById(prev, [payload]));
@@ -426,6 +457,24 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
 
   const activeSession = sessions.find(s => s.id === activeSessionId) || null;
 
+  // Restore session from localStorage on mount
+  useEffect(() => {
+    if (activeSessionId && sessions.length > 0) {
+      const session = sessions.find(s => s.id === activeSessionId);
+      if (session) {
+        setInvoiceItems(session.invoiceItems || []);
+        setScannedItems(session.scannedItems || []);
+        setColisMap(session.colis || {});
+        setCurrentPalette(ALL_PALETTES);
+        setView('SESSION');
+      } else {
+        // Session ID exists but not found in local sessions - clear it
+        saveActiveSessionId(null);
+        setActiveSessionId(null);
+      }
+    }
+  }, [activeSessionId, sessions]);
+
   // Ref miroir de l'id actif (accessible dans les callbacks SSE sans dépendance)
   useEffect(() => {
     activeSessionIdRef.current = activeSessionId;
@@ -484,6 +533,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     });
     if (activeSessionId === id) {
       setActiveSessionId(null);
+      saveActiveSessionId(null);
       setView('LIST');
     }
   };
@@ -904,6 +954,8 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
       .filter((s) => s.cableCode === row.item.cableCode && s.orderNumber === row.item.orderNumber)
       .map((s) => s.id);
     if (activeSessionId) addSessionPrunes(activeSessionId, removedIds);
+    
+    // Mettre à jour les scans localement
     setScannedItems(prev => {
       const kept = prev.filter(s => !(s.cableCode === row.item.cableCode && s.orderNumber === row.item.orderNumber));
       if (newQuantity <= 0) return kept;
@@ -918,6 +970,39 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
       };
       return [scan, ...kept];
     });
+    
+    // SYNCHRONISATION TEMPS RÉEL pour édition d'une ligne
+    if (activeSessionId && syncEnabled && serverUrl && clientIdRef.current) {
+      const session = sessions.find(s => s.id === activeSessionId);
+      if (session) {
+        const updatedScannedItems = scannedItems.filter(s => !(s.cableCode === row.item.cableCode && s.orderNumber === row.item.orderNumber));
+        if (newQuantity > 0) {
+          updatedScannedItems.unshift({
+            id: nextScanId(),
+            originalBarcode: `${row.item.cableCode};${newQuantity};${row.item.orderNumber}`,
+            cableCode: row.item.cableCode,
+            orderNumber: row.item.orderNumber,
+            quantity: newQuantity,
+            paletteId: currentPalette && currentPalette !== ALL_PALETTES ? currentPalette : '',
+            timestamp: new Date(),
+          });
+        }
+        const updatedSession = { ...session, scannedItems: updatedScannedItems };
+        enqueuePush('session', updatedSession, serverUrl, clientIdRef.current);
+        
+        // SSE push direct
+        fetch(`${serverUrl}/api/sessions/${activeSessionId}/scan`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ 
+            scannedItem: updatedScannedItems[0],
+            sessionId: activeSessionId,
+            edit: true,
+            removedIds: removedIds
+          })
+        }).catch(() => {});
+      }
+    }
   };
 
   const handleDeleteRow = (row: ReconciliationStatus) => {
@@ -930,11 +1015,47 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
         .filter((s) => s.cableCode === row.item.cableCode && s.orderNumber === row.item.orderNumber)
         .map((s) => s.id);
       if (activeSessionId) addSessionPrunes(activeSessionId, removedIds);
+      
       setScannedItems(prev => prev.filter(s => !(s.cableCode === row.item.cableCode && s.orderNumber === row.item.orderNumber)));
+      
+      // SYNCHRONISATION TEMPS RÉEL pour suppression d'une ligne hors-facture
+      if (activeSessionId && syncEnabled && serverUrl && clientIdRef.current) {
+        const session = sessions.find(s => s.id === activeSessionId);
+        if (session) {
+          const updatedScannedItems = scannedItems.filter(s => !(s.cableCode === row.item.cableCode && s.orderNumber === row.item.orderNumber));
+          const updatedSession = { ...session, scannedItems: updatedScannedItems };
+          enqueuePush('session', updatedSession, serverUrl, clientIdRef.current);
+          
+          fetch(`${serverUrl}/api/sessions/${activeSessionId}/delete-scan`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ scanId: removedIds[0], sessionId: activeSessionId })
+          }).catch(() => {});
+        }
+      }
     } else {
       // Ligne de facture : suppression de la ligne (prune pour éviter la résurrection)
       if (activeSessionId) addSessionPrunes(activeSessionId, [], [row.item.id]);
       setInvoiceItems(prev => prev.filter(inv => inv.id !== row.item.id));
+      
+      // SYNCHRONISATION TEMPS RÉEL pour suppression d'une ligne de facture
+      if (activeSessionId && syncEnabled && serverUrl && clientIdRef.current) {
+        const session = sessions.find(s => s.id === activeSessionId);
+        if (session) {
+          const updatedSession = {
+            ...session,
+            invoiceItems: session.invoiceItems.filter(i => i.id !== row.item.id),
+            _pruneInvoiceIds: [...(session._pruneInvoiceIds || []), row.item.id]
+          };
+          enqueuePush('session', updatedSession, serverUrl, clientIdRef.current);
+          
+          fetch(`${serverUrl}/api/sessions/${activeSessionId}/delete-invoice-item`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ invoiceItemId: row.item.id, sessionId: activeSessionId })
+          }).catch(() => {});
+        }
+      }
     }
   };
 
@@ -1079,6 +1200,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
   };
 
   // -- AJOUT MANUEL D'ARTICLE (créé une ligne facture + un scan) --
+  // Synchronisation temps réel ajoutée pour toutes les modifications
   const handleManualAddItem = useCallback((cableCode: string, quantity: number, orderNumber: string, paletteId: string) => {
     if (isClosed) return;
     viewDirtyRef.current = true;
@@ -1087,36 +1209,91 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
       if (prev.some(i => i.id === invId)) return prev;
       return [...prev, { id: invId, cableCode, orderNumber, expectedQuantity: quantity }];
     });
-    setScannedItems(prev => [
-      {
-        id: nextScanId(),
-        originalBarcode: `${cableCode};${quantity};${orderNumber}`,
-        cableCode,
-        orderNumber,
-        quantity,
-        paletteId: paletteId || (currentPalette && currentPalette !== ALL_PALETTES ? currentPalette : ''),
-        timestamp: new Date(),
-      },
-      ...prev,
-    ]);
-  }, [isClosed, currentPalette]);
+    const newScannedItem: ScannedItem = {
+      id: nextScanId(),
+      originalBarcode: `${cableCode};${quantity};${orderNumber}`,
+      cableCode,
+      orderNumber,
+      quantity,
+      paletteId: paletteId || (currentPalette && currentPalette !== ALL_PALETTES ? currentPalette : ''),
+      timestamp: new Date(),
+    };
+    setScannedItems(prev => [newScannedItem, ...prev]);
+    
+    // SYNCHRONISATION TEMPS RÉEL pour ajout manuel
+    if (activeSessionId && syncEnabled && serverUrl && clientIdRef.current) {
+      const session = sessions.find(s => s.id === activeSessionId);
+      if (session) {
+        const updatedSession = {
+          ...session,
+          invoiceItems: [...session.invoiceItems, { id: invId, cableCode, orderNumber, expectedQuantity: quantity }],
+          scannedItems: [newScannedItem, ...session.scannedItems],
+          lastScanAt: Date.now()
+        };
+        // Push local vers le serveur
+        enqueuePush('session', updatedSession, serverUrl, clientIdRef.current);
+        
+        // SSE push direct pour sync immédiate
+        fetch(`${serverUrl}/api/sessions/${activeSessionId}/scan`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ 
+            scannedItem: newScannedItem,
+            sessionId: activeSessionId,
+            manualAdd: true,
+            invoiceItem: { id: invId, cableCode, orderNumber, expectedQuantity: quantity }
+          })
+        }).catch(() => {}); // Silent fail, SSE recevra la mise à jour
+      }
+    }
+  }, [isClosed, currentPalette, activeSessionId, syncEnabled, serverUrl, clientIdRef, sessions, enqueuePush]);
 
   const handleUpdateColis = (key: string, lines: ColisGroupLine[]) => {
     if (isClosed) return;
     viewDirtyRef.current = true;
-    setColisMap(prev => ({ ...prev, [key]: lines }));
+    setColisMap(prev => {
+      const newColisMap = { ...prev, [key]: lines };
+      // Broadcast local sync
+      broadcastLocalSync({
+        type: 'colis',
+        payload: { key, lines, activeSessionId }
+      });
+      // Push to server
+      if (activeSessionId && syncEnabled && serverUrl && clientIdRef.current) {
+        const session = sessions.find(s => s.id === activeSessionId);
+        if (session) {
+          enqueuePush('session', { ...session, colis: newColisMap }, serverUrl, clientIdRef.current);
+        }
+      }
+      return newColisMap;
+    });
   };
 
   const handleAssignPalette = (key: string, qtyPerColis: number, palette: string) => {
     if (isClosed) return;
     viewDirtyRef.current = true;
-    setScannedItems(prev =>
-      prev.map(s =>
-        `${s.cableCode}-${s.orderNumber}` === key && s.quantity === qtyPerColis
-          ? { ...s, paletteId: palette }
-          : s
-      )
-    );
+    const updated = palette || palette === '' ? palette : null;
+    setScannedItems(prev => {
+      const updatedItems = prev.map(s => {
+        if (s.cableCode + '-' + s.orderNumber === key) {
+          return { ...s, paletteId: updated || '' };
+        }
+        return s;
+      });
+      // Broadcast local sync for multi-tab
+      broadcastLocalSync({
+        type: 'session',
+        payload: { id: activeSessionId, scannedItems: updatedItems }
+      });
+      // Push to server if sync enabled
+      if (activeSessionId && syncEnabled && serverUrl && clientIdRef.current) {
+        const session = sessions.find(s => s.id === activeSessionId);
+        if (session) {
+          enqueuePush('session', { ...session, scannedItems: updatedItems }, serverUrl, clientIdRef.current);
+        }
+      }
+      return updatedItems;
+    });
   };
 
 const handlePrintPalette = async () => {
@@ -1153,6 +1330,7 @@ const handlePrintPalette = async () => {
 
   const openSession = (session: DeliverySession) => {
     setActiveSessionId(session.id);
+    saveActiveSessionId(session.id);
     setInvoiceItems(session.invoiceItems);
     setScannedItems(session.scannedItems);
     setColisMap(session.colis || {});
@@ -1181,6 +1359,7 @@ const handlePrintPalette = async () => {
     }
     setView('SESSION_LIST');
     setActiveSessionId(null);
+    saveActiveSessionId(null);
   };
 
   // -- NAVIGATION MOBILE (écran d'accueil + barre du bas) --
@@ -1188,13 +1367,16 @@ const handlePrintPalette = async () => {
   // Bouton « Retour » : ferme sessions/modales et revient au menu principal (HOME)
   const handleMenuReturn = useCallback(() => {
     if (view === 'SESSION') backToList();
+    else {
+      setActiveSessionId(null);
+      saveActiveSessionId(null);
+    }
     setShowSettings(false);
     setShowSyncModal(false);
     setShowArticles(false);
     setShowClients(false);
     setShowExpediteurs(false);
     setHistoryOpen(false);
-    setActiveSessionId(null);
     setView('HOME');
   }, [view, backToList]);
 

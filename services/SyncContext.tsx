@@ -1,0 +1,353 @@
+// Sync Provider - Single Source of Truth pour tout l'état global + sync temps réel
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react';
+import {
+  getServerUrl,
+  setServerUrl,
+  isSyncEnabled,
+  setSyncEnabled,
+  pullState,
+  subscribeSSE,
+  enqueuePush,
+  addSessionPrunes,
+  flushNow,
+  setPushContext,
+  autoDetectServerUrl,
+  checkServerHealth,
+  SyncState,
+  setupCapacitorAppStateListener,
+  broadcastLocalSync,
+  subscribeLocalSync,
+} from '../services/sync';
+import { DeliverySession, Article, Client, Expediteur, InvoiceItem, ScannedItem, ColisGroupLine } from '../types';
+import { mergeSessionData, mergeById } from './utils/merge';
+import { loadSessions, saveSessions } from '../services/deliverySessions';
+import { loadArticles, saveArticles } from '../services/articles';
+import { loadClients, saveClients } from '../services/clients';
+import { loadExpediteurs, saveExpediteurs } from '../services/expediteurs';
+
+interface SyncContextType {
+  // Configuration serveur
+  serverUrl: string;
+  syncEnabled: boolean;
+  syncConnected: boolean;
+  lastSyncAt: number | null;
+  setServerUrl: (url: string) => void;
+  toggleSync: (on: boolean) => void;
+  pullNow: () => Promise<void>;
+  testConnection: (url?: string) => Promise<{ ok: boolean; latencyMs: number; db?: string; error?: string }>;
+  autoDetect: () => Promise<void>;
+  _setApplyRemoteState: (fn: (remote: SyncState) => void) => void;
+
+  // État global partagé (Single Source of Truth)
+  sessions: DeliverySession[];
+  articles: Article[];
+  clients: Client[];
+  expediteurs: Expediteur[];
+  
+  // État session active (pour SessionDetailPage)
+  activeSessionId: string | null;
+  setActiveSessionId: (id: string | null) => void;
+  invoiceItems: InvoiceItem[];
+  setInvoiceItems: React.Dispatch<React.SetStateAction<InvoiceItem[]>>;
+  scannedItems: ScannedItem[];
+  setScannedItems: React.Dispatch<React.SetStateAction<ScannedItem[]>>;
+  colisMap: Record<string, ColisGroupLine[]>;
+  setColisMap: React.Dispatch<React.SetStateAction<Record<string, ColisGroupLine[]>>>;
+
+  // Mutations globales (déclenchent sync auto)
+  addSession: (session: Omit<DeliverySession, 'id'> & { id?: string }) => void;
+  updateSession: (id: string, data: Partial<DeliverySession>) => void;
+  deleteSession: (id: string) => void;
+  closeSession: (id: string) => void;
+  reopenSession: (id: string) => void;
+
+  addArticle: (article: Article) => void;
+  updateArticle: (article: Article) => void;
+  deleteArticle: (id: string) => void;
+
+  addClient: (client: Client) => void;
+  updateClient: (client: Client) => void;
+  deleteClient: (id: string) => void;
+
+  addExpediteur: (expediteur: Expediteur) => void;
+  updateExpediteur: (expediteur: Expediteur) => void;
+  deleteExpediteur: (id: string) => void;
+}
+
+const SyncContext = createContext<SyncContextType | undefined>(undefined);
+
+const ACTIVE_SESSION_KEY = 'pointagepro_active_session_id';
+
+const loadActiveSessionId = (): string | null => {
+  try { return localStorage.getItem(ACTIVE_SESSION_KEY); } catch { return null; }
+};
+
+const saveActiveSessionId = (id: string | null) => {
+  try { if (id) localStorage.setItem(ACTIVE_SESSION_KEY, id); else localStorage.removeItem(ACTIVE_SESSION_KEY); } catch {}
+};
+
+export const SyncProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
+  // Configuration serveur
+  const [serverUrl, setServerUrlState] = useState<string>(() => getServerUrl());
+  const [syncEnabled, setSyncEnabledState] = useState<boolean>(() => isSyncEnabled());
+  const [syncConnected, setSyncConnected] = useState<boolean>(false);
+  const [lastSyncAt, setLastSyncAt] = useState<number | null>(null);
+  
+  // État global partagé
+  const [sessions, setSessions] = useState<DeliverySession[]>(() => loadSessions());
+  const [articles, setArticles] = useState<Article[]>(() => loadArticles());
+  const [clients, setClients] = useState<Client[]>(() => loadClients());
+  const [expediteurs, setExpediteurs] = useState<Expediteur[]>(() => loadExpediteurs());
+  
+  // État session active
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(() => loadActiveSessionId());
+  const [invoiceItems, setInvoiceItems] = useState<InvoiceItem[]>([]);
+  const [scannedItems, setScannedItems] = useState<ScannedItem[]>([]);
+  const [colisMap, setColisMap] = useState<Record<string, ColisGroupLine[]>>({});
+
+  const clientIdRef = useRef<string | null>(null);
+  const applyRemoteStateRef = useRef<(remote: SyncState) => void>(() => {});
+  const viewDirtyRef = useRef(false);
+
+  // Initialize clientIdRef
+  useEffect(() => {
+    if (clientIdRef.current === null) {
+      try {
+        let id = localStorage.getItem('pointagepro_client_id');
+        if (!id) {
+          id = `client-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+          localStorage.setItem('pointagepro_client_id', id);
+        }
+        clientIdRef.current = id;
+      } catch { clientIdRef.current = `client-${Date.now()}`; }
+    }
+  }, []);
+
+  // Applique l'URL saisie
+  const applyServerUrl = useCallback((url: string) => {
+    const normalized = url.trim();
+    setServerUrl(normalized);
+    setServerUrlState(normalized);
+  }, []);
+
+  const toggleSync = useCallback((on: boolean) => {
+    setSyncEnabled(on);
+    setSyncEnabledState(on);
+  }, []);
+
+  // Pull complet depuis le serveur
+  const pullNow = useCallback(async () => {
+    if (!syncEnabled || !serverUrl) return;
+    setPushContext(serverUrl, clientIdRef.current);
+    try {
+      await flushNow();
+      const remote = await pullState(serverUrl);
+      if (remote) applyRemoteStateRef.current(remote);
+    } catch (e) { console.error('[Sync] pullNow error:', e); }
+  }, [syncEnabled, serverUrl]);
+
+  const testConnection = useCallback(async (url?: string) => {
+    const target = url || serverUrl;
+    if (!target) return { ok: false, latencyMs: 0, error: 'Aucune URL' };
+    return checkServerHealth(target);
+  }, [serverUrl]);
+
+  const autoDetect = useCallback(async () => {
+    const detected = await autoDetectServerUrl();
+    if (detected) { applyServerUrl(detected); toggleSync(true); }
+  }, [applyServerUrl, toggleSync]);
+
+  const setApplyRemoteState = useCallback((fn: (remote: SyncState) => void) => {
+    applyRemoteStateRef.current = fn;
+  }, []);
+
+  // Fusion et application état distant
+  const applyRemoteState = useCallback((remote: SyncState) => {
+    if (!remote) return;
+    
+    setSessions(prev => {
+      const merged = [...prev];
+      (remote.sessions || []).forEach((rs) => {
+        const idx = merged.findIndex((s) => s.id === rs.id);
+        if (idx >= 0) {
+          const local = merged[idx];
+          const pair = mergeSessionData(local, rs);
+          merged[idx] = { ...local, ...rs, invoiceItems: pair.invoiceItems, scannedItems: pair.scannedItems, colis: pair.colis };
+        } else { merged.push(rs); }
+      });
+      saveSessions(merged);
+      return merged;
+    });
+    setArticles(prev => mergeById(prev, remote.articles));
+    setClients(prev => mergeById(prev, remote.clients));
+    setExpediteurs(prev => mergeById(prev, remote.expediteurs));
+  }, []);
+
+  applyRemoteStateRef.current = applyRemoteState;
+
+  // SSE temps réel + Pull initial + BroadcastChannel local
+  useEffect(() => {
+    if (!syncEnabled || !serverUrl) { setSyncConnected(false); return; }
+    setPushContext(serverUrl, clientIdRef.current);
+
+    // Pull initial
+    (async () => { await flushNow(); const remote = await pullState(serverUrl); if (remote) applyRemoteState(remote); })();
+
+    // SSE
+    const unsubSSE = subscribeSSE(
+      serverUrl,
+      (data) => {
+        const { type, payload } = data;
+        if (type === 'session' || type === 'session-deleted' || type === 'article' || 
+            type === 'client' || type === 'expediteur' || type === 'article-deleted' || 
+            type === 'client-deleted' || type === 'expediteur-deleted' || type === 'full') {
+          setLastSyncAt(Date.now());
+        }
+        applyRemoteStateRef.current({ [type]: payload } as any);
+        broadcastLocalSync({ type, payload });
+      },
+      {
+        clientId: clientIdRef.current,
+        onStatus: (connected) => setSyncConnected(connected),
+        onReconnect: () => { flushNow().then(async () => { const remote = await pullState(serverUrl); if (remote) applyRemoteState(remote); }); },
+        onResume: () => { flushNow().then(async () => { const remote = await pullState(serverUrl); if (remote) applyRemoteState(remote); }); },
+      }
+    );
+
+    // BroadcastChannel local
+    const unsubLocal = subscribeLocalSync((data) => {
+      applyRemoteStateRef.current({ [data.type]: data.payload } as any);
+    });
+
+    return () => { unsubSSE(); unsubLocal(); };
+  }, [syncEnabled, serverUrl]);
+
+  // Auto-détection au premier lancement
+  useEffect(() => {
+    if (!serverUrl) {
+      autoDetectServerUrl().then((detected) => { if (detected) { applyServerUrl(detected); toggleSync(true); } });
+    }
+  }, []);
+
+  // Online event
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const onOnline = () => { flushNow(); };
+      window.addEventListener('online', onOnline);
+      return () => window.removeEventListener('online', onOnline);
+    }
+  }, []);
+
+  // Sync push quand l'état session active change
+  useEffect(() => {
+    if (!syncEnabled || !serverUrl || !activeSessionId) return;
+    if (!viewDirtyRef.current) return;
+    viewDirtyRef.current = false;
+    
+    const session = sessions.find(s => s.id === activeSessionId);
+    if (!session) return;
+    const updated = { ...session, invoiceItems, scannedItems, colis: colisMap };
+    const next = sessions.map((s) => (s.id === activeSessionId ? updated : s));
+    saveSessions(next);
+    setSessions(next);
+    enqueuePush('session', updated, serverUrl, clientIdRef.current);
+  }, [syncEnabled, serverUrl, activeSessionId, invoiceItems, scannedItems, colisMap, sessions]);
+
+  // Miroir : sync session active vers état local quand sessions change
+  useEffect(() => {
+    if (!activeSessionId) return;
+    const s = sessions.find(x => x.id === activeSessionId);
+    if (s) {
+      setInvoiceItems(s.invoiceItems || []);
+      setScannedItems(s.scannedItems || []);
+      setColisMap(s.colis || {});
+    }
+  }, [sessions, activeSessionId]);
+
+  // --- Mutations globales ---
+
+  const setActiveSessionIdWithPersist = useCallback((id: string | null) => {
+    setActiveSessionId(id);
+    saveActiveSessionId(id);
+    if (id) {
+      const s = sessions.find(x => x.id === id);
+      if (s) {
+        setInvoiceItems(s.invoiceItems || []);
+        setScannedItems(s.scannedItems || []);
+        setColisMap(s.colis || {});
+      }
+    } else {
+      setInvoiceItems([]); setScannedItems([]); setColisMap({});
+    }
+  }, [sessions]);
+
+  const addSession = useCallback((sessionData) => {
+    const newSession = { ...sessionData, id: sessionData.id || `SES-${Date.now()}`, scannedItems: [], colis: {} } as DeliverySession;
+    setSessions(prev => { const next = [...prev, newSession]; saveSessions(next); return next; });
+    setActiveSessionIdWithPersist(newSession.id);
+    if (syncEnabled && serverUrl) enqueuePush('session', newSession, serverUrl, clientIdRef.current);
+  }, [syncEnabled, serverUrl, sessions, setActiveSessionIdWithPersist]);
+
+  const updateSession = useCallback((id: string, data: Partial<DeliverySession>) => {
+    setSessions(prev => { const next = prev.map(s => s.id === id ? { ...s, ...data } : s); saveSessions(next); return next; });
+    if (syncEnabled && serverUrl) {
+      const updated = sessions.find(s => s.id === id);
+      if (updated) enqueuePush('session', { ...updated, ...data }, serverUrl, clientIdRef.current);
+    }
+  }, [syncEnabled, serverUrl, sessions]);
+
+  const deleteSession = useCallback((id: string) => {
+    setSessions(prev => { const next = prev.filter(s => s.id !== id); saveSessions(next); return next; });
+    if (syncEnabled && serverUrl) enqueuePush('session-deleted', { id }, serverUrl, clientIdRef.current);
+    if (activeSessionId === id) setActiveSessionIdWithPersist(null);
+  }, [syncEnabled, serverUrl, activeSessionId, setActiveSessionIdWithPersist]);
+
+  const closeSession = useCallback((id: string) => {
+    viewDirtyRef.current = false;
+    setSessions(prev => { const next = prev.map(s => s.id === id ? { ...s, closed: true, invoiceItems, scannedItems, colis: colisMap } : s); saveSessions(next); return next; });
+    const cur = sessions.find(s => s.id === id);
+    if (cur && syncEnabled && serverUrl) enqueuePush('session', { ...cur, closed: true, invoiceItems, scannedItems, colis: colisMap }, serverUrl, clientIdRef.current);
+  }, [syncEnabled, serverUrl, sessions, invoiceItems, scannedItems, colisMap]);
+
+  const reopenSession = useCallback((id: string) => {
+    setSessions(prev => { const next = prev.map(s => s.id === id ? { ...s, closed: false } : s); saveSessions(next); return next; });
+    if (syncEnabled && serverUrl) { const updated = sessions.find(s => s.id === id); if (updated) enqueuePush('session', { ...updated, closed: false }, serverUrl, clientIdRef.current); }
+  }, [syncEnabled, serverUrl, sessions]);
+
+  const addArticle = useCallback((article: Article) => { setArticles(prev => { const next = [...prev, article]; saveArticles(next); return next; }); if (syncEnabled && serverUrl) enqueuePush('article', article, serverUrl, clientIdRef.current); }, [syncEnabled, serverUrl]);
+  const updateArticle = useCallback((article: Article) => { setArticles(prev => { const next = prev.map(a => a.id === article.id ? article : a); saveArticles(next); return next; }); if (syncEnabled && serverUrl) enqueuePush('article', article, serverUrl, clientIdRef.current); }, [syncEnabled, serverUrl]);
+  const deleteArticle = useCallback((id: string) => { setArticles(prev => { const next = prev.filter(a => a.id !== id); saveArticles(next); return next; }); if (syncEnabled && serverUrl) enqueuePush('article-deleted', { id }, serverUrl, clientIdRef.current); }, [syncEnabled, serverUrl]);
+
+  const addClient = useCallback((client: Client) => { setClients(prev => { const next = [...prev, client]; saveClients(next); return next; }); if (syncEnabled && serverUrl) enqueuePush('client', client, serverUrl, clientIdRef.current); }, [syncEnabled, serverUrl]);
+  const updateClient = useCallback((client: Client) => { setClients(prev => { const next = prev.map(c => c.id === client.id ? client : c); saveClients(next); return next; }); if (syncEnabled && serverUrl) enqueuePush('client', client, serverUrl, clientIdRef.current); }, [syncEnabled, serverUrl]);
+  const deleteClient = useCallback((id: string) => { setClients(prev => { const next = prev.filter(c => c.id !== id); saveClients(next); return next; }); if (syncEnabled && serverUrl) enqueuePush('client-deleted', { id }, serverUrl, clientIdRef.current); }, [syncEnabled, serverUrl]);
+
+  const addExpediteur = useCallback((expediteur: Expediteur) => { setExpediteurs(prev => { const next = [...prev, expediteur]; saveExpediteurs(next); return next; }); if (syncEnabled && serverUrl) enqueuePush('expediteur', expediteur, serverUrl, clientIdRef.current); }, [syncEnabled, serverUrl]);
+  const updateExpediteur = useCallback((expediteur: Expediteur) => { setExpediteurs(prev => { const next = prev.map(e => e.id === expediteur.id ? expediteur : e); saveExpediteurs(next); return next; }); if (syncEnabled && serverUrl) enqueuePush('expediteur', expediteur, serverUrl, clientIdRef.current); }, [syncEnabled, serverUrl]);
+  const deleteExpediteur = useCallback((id: string) => { setExpediteurs(prev => { const next = prev.filter(e => e.id !== id); saveExpediteurs(next); return next; }); if (syncEnabled && serverUrl) enqueuePush('expediteur-deleted', { id }, serverUrl, clientIdRef.current); }, [syncEnabled, serverUrl]);
+
+  return (
+    <SyncContext.Provider value={{
+      serverUrl, syncEnabled, syncConnected, lastSyncAt,
+      setServerUrl: applyServerUrl, toggleSync, pullNow, testConnection, autoDetect,
+      _setApplyRemoteState: setApplyRemoteState,
+      // État global
+      sessions, articles, clients, expediteurs,
+      activeSessionId, setActiveSessionId: setActiveSessionIdWithPersist,
+      invoiceItems, setInvoiceItems, scannedItems, setScannedItems, colisMap, setColisMap,
+      // Mutations
+      addSession, updateSession, deleteSession, closeSession, reopenSession,
+      addArticle, updateArticle, deleteArticle,
+      addClient, updateClient, deleteClient,
+      addExpediteur, updateExpediteur, deleteExpediteur,
+    }}>
+      {children}
+    </SyncContext.Provider>
+  );
+};
+
+export const useSync = (): SyncContextType => {
+  const context = useContext(SyncContext);
+  if (!context) throw new Error('useSync must be used within a SyncProvider');
+  return context;
+};

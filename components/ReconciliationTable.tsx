@@ -86,6 +86,12 @@ const ColisEditor: React.FC<ColisEditorProps> = ({ lines, palettes, locked = fal
     lines.length > 0 ? lines.map(l => ({ ...l, palette: l.palette || '' })) : (hasScan ? [{ qtyPerColis: 1, nbColis: 1, palette: '' }] : [{ qtyPerColis: 0, nbColis: 0, palette: '' }])
   );
 
+  useEffect(() => {
+    if (lines.length > 0) {
+      setDraft(lines.map(l => ({ ...l, palette: l.palette || '' })));
+    }
+  }, [lines]);
+
   const update = (idx: number, patch: Partial<ColisGroupLine>) => {
     setDraft(prev => prev.map((l, i) => (i === idx ? { ...l, ...patch } : l)));
   };
@@ -831,7 +837,7 @@ export const ReconciliationTable: React.FC<Props> = ({ data, articles, colisMap,
             onUpdateColis?.(editorKey, lines);
             lines.forEach(l => {
               const pal = (l.palette || '').trim();
-              if (pal) onAssignPalette?.(editorKey, l.qtyPerColis, pal);
+              onAssignPalette?.(editorKey, l.qtyPerColis, pal);
             });
           }}
           onClose={() => setEditorKey(null)}

@@ -123,3 +123,15 @@ export function changePassword(id: string, newPwd: string) {
   u.passwordHash = hashPwd(newPwd);
   saveUsers(users);
 }
+
+export function updateUserRole(id: string, newRole: 'admin' | 'user'): { ok: boolean; error?: string } {
+  const users = getUsers();
+  const u = users.find((x) => x.id === id);
+  if (!u) return { ok: false, error: 'Utilisateur introuvable' };
+  if (u.role === 'admin' && newRole === 'user' && users.filter((x) => x.role === 'admin').length <= 1) {
+    return { ok: false, error: 'Impossible de retirer les droits du dernier administrateur' };
+  }
+  u.role = newRole;
+  saveUsers(users);
+  return { ok: true };
+}

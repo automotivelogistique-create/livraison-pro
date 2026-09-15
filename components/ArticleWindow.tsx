@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useRef, useState, useEffect } from 'react';
 import * as XLSX from 'xlsx';
 import { X, Plus, Upload, Package, Weight, Pencil, Trash2 } from 'lucide-react';
 import { Article } from '../types';
@@ -21,6 +21,18 @@ export const ArticleWindow: React.FC<ArticleWindowProps> = ({ articles, onAdd, o
   const [weight, setWeight] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (editingId) {
+      const current = articles.find(a => a.id === editingId);
+      if (current) {
+        setCode(current.code);
+        setDesignation(current.designation);
+        setCategory(current.category);
+        setWeight(String(current.weight));
+      }
+    }
+  }, [editingId, articles]);
 
   const startEdit = (article: Article) => {
     setEditingId(article.id);

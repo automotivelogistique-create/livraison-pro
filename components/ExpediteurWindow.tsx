@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useRef, useState, useEffect } from 'react';
 import * as XLSX from 'xlsx';
 import { X, Plus, Upload, Building2, Pencil, Trash2 } from 'lucide-react';
 import { Expediteur } from '../types';
@@ -22,6 +22,19 @@ export const ExpediteurWindow: React.FC<ExpediteurWindowProps> = ({ expediteurs,
   const [email, setEmail] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (editingId) {
+      const current = expediteurs.find(e => e.id === editingId);
+      if (current) {
+        setName(current.name);
+        setAddress(current.address || '');
+        setCity(current.city || '');
+        setPhone(current.phone || '');
+        setEmail(current.email || '');
+      }
+    }
+  }, [editingId, expediteurs]);
 
   const startEdit = (expediteur: Expediteur) => {
     setEditingId(expediteur.id);

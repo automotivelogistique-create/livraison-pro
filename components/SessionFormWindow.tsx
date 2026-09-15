@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { X, Save, Plus, Building2, CalendarDays, FileText, Users, User, Boxes, Trash2 } from 'lucide-react';
 import { Client, Expediteur, DeliverySession, InvoiceItem } from '../types';
 import { ImportInvoice } from './ImportInvoice';
@@ -36,6 +36,20 @@ export const SessionFormWindow: React.FC<SessionFormWindowProps> = ({ clients, e
   const [manualCode, setManualCode] = useState('');
   const [manualQty, setManualQty] = useState('');
   const [manualOrder, setManualOrder] = useState('');
+
+  useEffect(() => {
+    if (initial) {
+      setClient(initial.client || clients[0]?.name || '');
+      setDate(initial.date || today());
+      setExpediteurId(initial.expediteurId || expediteurs[0]?.id || '');
+      setInvoiceNumber(initial.invoiceNumber || '');
+      setPrepareBy(initial.prepareBy || '');
+      setPaletteCount(
+        initial.paletteCount || Math.max(1, new Set((initial.scannedItems || []).map(s => s.paletteId).filter(Boolean)).size)
+      );
+      setInvoiceItems(initial.invoiceItems || []);
+    }
+  }, [initial, clients, expediteurs]);
 
   const handleManualAdd = () => {
     const qty = parseInt(manualQty, 10);

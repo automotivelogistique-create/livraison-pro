@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useRef, useState, useEffect } from 'react';
 import * as XLSX from 'xlsx';
 import { X, Plus, Upload, Users, Pencil, Trash2 } from 'lucide-react';
 import { Client } from '../types';
@@ -42,6 +42,19 @@ export const ClientWindow: React.FC<ClientWindowProps> = ({ clients, onAdd, onIm
   const [quickAdd, setQuickAdd] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (editingId) {
+      const current = clients.find(c => c.id === editingId);
+      if (current) {
+        setName(current.name);
+        setAddress(current.address || '');
+        setCity(current.city || '');
+        setPhone(current.phone || '');
+        setEmail(current.email || '');
+      }
+    }
+  }, [editingId, clients]);
 
   const startEdit = (client: Client) => {
     setEditingId(client.id);

@@ -1,7 +1,58 @@
 // Client de synchronisation PointagePro (mode serveur / OptiPick-style)
 // File de push séquentielle (aucune perte même en scan ultra-rapide),
 // reconnexion SSE automatique avec re-pull, check de santé pour l'UI.
+// Support BroadcastChannel pour sync multi-onglets offline.
 import { DeliverySession, Article, Client, Expediteur } from '../types';
+
+const BROADCAST_CHANNEL = 'pointagepro_local_sync';
+
+// BroadcastChannel pour sync multi-onglets (mode offline ou serveur désactivé)
+let localChannel: BroadcastChannel | null = null;
+
+export function getLocalChannel(): BroadcastChannel {
+  if (!localChannel && typeof BroadcastChannel !== 'undefined') {
+    localChannel = new BroadcastChannel(BROADCAST_CHANNEL);
+  }
+  return localChannel!;
+}
+
+export function closeLocalChannel() {
+  if (localChannel) {
+    localChannel.close();
+    localChannel = null;
+  }
+}
+
+// Diffuse un événement local via BroadcastChannel
+export function broadcastLocalSync(event: { type: string; payload: any }) {
+  try {
+    const channel = getLocalChannel();
+    channel.postMessage(event);
+  } catch {
+    /* ignore if BroadcastChannel not supported */
+  }
+}
+
+// Écoute les événements locaux et les transmet au handler
+export function subscribeLocalSync(
+  onSync: (data: { type: string; payload: any }) => void
+): () => void {
+  try {
+    const channel = getLocalChannel();
+    if (!channel) return () => {};
+    const handler = (e: MessageEvent) => {
+      if (e.data && typeof onSync === 'function') {
+        onSync(e.data);
+      }
+    };
+    channel.addEventListener('message', handler);
+    return () => {
+      channel.removeEventListener('message', handler);
+    };
+  } catch {
+    return () => {};
+  }
+}
 
 const SERVER_URL_KEY = 'pointagepro_server_url';
 const SYNC_ENABLED_KEY = 'pointagepro_sync_enabled';
@@ -286,6 +337,7 @@ export function addSessionPrunes(
 export function enqueuePush(type: string, payload: any, url?: string, clientId?: string) {
   if (url) ctxUrl = url;
   if (clientId) ctxClientId = clientId;
+  broadcastLocalSync({ type, payload });
   if (!ctxUrl) return;
   if (type === 'session') {
     sessionSnapshots.set(payload.id, payload);
