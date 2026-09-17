@@ -647,10 +647,28 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
   // -- LOGIC: Stats --
   const totalExpected = useMemo(() => invoiceItems.reduce((acc, curr) => acc + curr.expectedQuantity, 0), [invoiceItems]);
   const totalScanned = useMemo(() => scannedItems.reduce((acc, curr) => acc + curr.quantity, 0), [scannedItems]);
-  const errorCount = useMemo(() => reconciliationData.filter(r => r.status !== 'MATCH').length, [reconciliationData]);
+  const errorCount = useMemo(() => reconciliationData.filter(r => r.status !== 'MATCH' && r.status !== 'EXTRA').length, [reconciliationData]);
   const partialCount = useMemo(() => reconciliationData.filter(r => r.status === 'PARTIAL').length, [reconciliationData]);
   const missingCount = useMemo(() => reconciliationData.filter(r => r.status === 'MISSING').length, [reconciliationData]);
-  const distinctPalettes = useMemo(() => new Set(scannedItems.map(i => i.paletteId)).size, [scannedItems]);
+  const distinctPalettes = useMemo(() => new Set(scannedItems.map(i => i.paletteId).filter(Boolean)).size, [scannedItems]);
+
+  // -- LOGIC: New KPI — article-count-based progression --
+  const totalArticleCount = useMemo(() => invoiceItems.length, [invoiceItems]);
+  const closedArticleCount = useMemo(
+    () => reconciliationData.filter(r => r.status === 'MATCH' || r.status === 'EXTRA').length,
+    [reconciliationData]
+  );
+  const extraCount = useMemo(
+    () => reconciliationData.filter(r => r.status === 'EXTRA' && r.diff > 0).length,
+    [reconciliationData]
+  );
+  const addedCount = useMemo(
+    () => reconciliationData.filter(r => r.item.id.startsWith('EXTRA-')).length,
+    [reconciliationData]
+  );
+  const totalPalettes = useMemo(() => activeSession?.paletteCount || Math.max(1, distinctPalettes), [activeSession?.paletteCount, distinctPalettes]);
+  const scannedPaletteCount = distinctPalettes;
+  const progress = totalArticleCount > 0 ? Math.round((closedArticleCount / totalArticleCount) * 100) : 0;
 
   // -- LOGIC: Palettes définies pour la session (PAL-001 ⬦ PAL-0NN) --
   // Le nombre de palettes est fixé à la création/modification de la session :
@@ -1868,8 +1886,8 @@ const sessionListView = (
     doc.text('Résumé', 40, y); y += 18;
     doc.setFontSize(10);
     doc.setTextColor(40, 50, 70);
-    doc.text(`Attendu : ${totalExpected}    Scanne : ${totalScanned}    Ecart : ${totalExpected - totalScanned}`, 40, y); y += 16;
-    doc.text(`Anomalies (partiel + manquant) : ${partialCount + missingCount}`, 40, y); y += 26;
+    doc.text(`Articles clôturés : ${closedArticleCount} / ${totalArticleCount} (${progress}%)    Écarts : ${errorCount}`, 40, y); y += 16;
+    doc.text(`Anomalies (partiel + manquant + surplus + ajoutés) : ${partialCount + missingCount + extraCount + addedCount}`, 40, y); y += 26;
 
     doc.setFontSize(12);
     doc.setTextColor(11, 25, 44);
@@ -2163,14 +2181,17 @@ const sessionListView = (
       {/* Content */}
       <main className={`flex-1 p-4 md:p-6 space-y-5 max-w-6xl mx-auto w-full ${isMobile ? 'pb-[calc(env(safe-area-inset-bottom)+76px)]' : 'pb-[calc(env(safe-area-inset-bottom)+1rem)]'}`}>
         {/* Badges */}
-        <StatsCards
-          totalExpected={totalExpected}
-          totalScanned={totalScanned}
-          errorCount={errorCount}
-          paletteCount={distinctPalettes}
-          partialCount={partialCount}
-          missingCount={missingCount}
-        />
+         <StatsCards
+           progress={progress}
+           totalArticleCount={totalArticleCount}
+           closedArticleCount={closedArticleCount}
+           partialCount={partialCount}
+           missingCount={missingCount}
+           extraCount={extraCount}
+           addedCount={addedCount}
+           paletteCount={totalPalettes}
+           scannedPaletteCount={scannedPaletteCount}
+         />
 
         {/* Palette + Scanner — sticky on scroll */}
         <div className="sticky top-0 z-10 bg-white/95 backdrop-blur border-b border-slate-100 pb-4">

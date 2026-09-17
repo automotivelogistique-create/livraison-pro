@@ -171,6 +171,12 @@ export const SessionList: React.FC<SessionListProps> = ({
     attente: effectiveSessions.filter(s => getSessionStatus(s) === 'EN_ATTENTE').length,
     cours: effectiveSessions.filter(s => getSessionStatus(s) === 'EN_COURS').length,
     terminee: effectiveSessions.filter(s => getSessionStatus(s) === 'TERMINEE').length,
+    bloquees: effectiveSessions.filter(s => {
+      if (!s.closed) return false;
+      const a = analyses.get(s.id);
+      if (!a) return false;
+      return a.statuses.has('MISSING') || a.statuses.has('PARTIAL') || a.statuses.has('EXTRA');
+    }).length,
   };
 
   const analyses = useMemo(() => {
@@ -414,46 +420,47 @@ export const SessionList: React.FC<SessionListProps> = ({
         </button>
       )}
       <main className="w-full p-0 md:p-0 space-y-6 pb-[calc(env(safe-area-inset-bottom)+1rem)]">
-        {/* Cartes de supervision — Maquette 4 */}
+        {/* Cartes de supervision — Sessions KPI */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {/* Sessions Actives */}
+          {/* Sessions Clôturées */}
           <div className="flex items-center gap-4 bg-white rounded-2xl shadow-sm border border-slate-200 p-5 min-h-[120px]">
-            <div className="p-3 rounded-full bg-blue-50 text-blue-600">
+            <div className="p-3 rounded-full bg-emerald-50 text-emerald-600">
+              <CheckCircle2 size={22} />
+            </div>
+            <div className="min-w-0">
+              <p className="text-3xl font-extrabold text-slate-900 leading-none">{stats.terminee}</p>
+              <p className="text-[11px] uppercase tracking-wide text-slate-500 font-semibold mt-1">Sessions Clôturées</p>
+            </div>
+            <span className="ml-auto text-[10px] font-semibold px-2 py-1 rounded-full bg-emerald-100 text-emerald-700 whitespace-nowrap">Terminé</span>
+          </div>
+
+          {/* Sessions En cours */}
+          <div className="flex items-center gap-4 bg-white rounded-2xl shadow-sm border border-slate-200 p-5 min-h-[120px]">
+            <div className="p-3 rounded-full bg-amber-50 text-amber-600">
               <Activity size={22} />
             </div>
             <div className="min-w-0">
               <p className="text-3xl font-extrabold text-slate-900 leading-none">{stats.cours}</p>
-              <p className="text-[11px] uppercase tracking-wide text-slate-500 font-semibold mt-1">Sessions actives</p>
+              <p className="text-[11px] uppercase tracking-wide text-slate-500 font-semibold mt-1">Sessions En cours</p>
             </div>
-            <span className="ml-auto text-[10px] font-semibold px-2 py-1 rounded-full bg-emerald-100 text-emerald-700 whitespace-nowrap">En cours</span>
+            <span className="ml-auto text-[10px] font-semibold px-2 py-1 rounded-full bg-amber-100 text-amber-700 whitespace-nowrap">Actif</span>
           </div>
 
-          {/* Taux de Rapprochement */}
-          <div className="flex items-center gap-4 bg-white rounded-2xl shadow-sm border border-slate-200 p-5 min-h-[120px]">
-            <div className="p-3 rounded-full bg-blue-50 text-blue-600">
-              <CheckCircle2 size={22} />
-            </div>
-            <div>
-              <p className="text-3xl font-extrabold text-pp-accent leading-none">{agg.rate}%</p>
-              <p className="text-[11px] uppercase tracking-wide text-slate-500 font-semibold mt-1">Taux de rapprochement</p>
-            </div>
-          </div>
-
-          {/* Anomalies en attente */}
+          {/* Sessions Bloquées */}
           <div className="flex items-center gap-4 bg-white rounded-2xl shadow-sm border border-slate-200 p-5 min-h-[120px]">
             <div className="p-3 rounded-full bg-rose-50 text-rose-600">
               <AlertTriangle size={22} />
             </div>
-            <div>
-              <p className="text-3xl font-extrabold text-rose-600 leading-none">{agg.anomalies}</p>
-              <p className="text-[11px] uppercase tracking-wide text-slate-500 font-semibold mt-1">Anomalies en attente</p>
+            <div className="min-w-0">
+              <p className="text-3xl font-extrabold text-rose-600 leading-none">{stats.bloquees}</p>
+              <p className="text-[11px] uppercase tracking-wide text-slate-500 font-semibold mt-1">Sessions Bloquées</p>
             </div>
+            <span className="ml-auto text-[10px] font-semibold px-2 py-1 rounded-full bg-rose-100 text-rose-700 whitespace-nowrap">Alertes</span>
           </div>
-
         </div>
 
-        {/* Supervision : tableau sessions (plein écran) */}
-        <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+        {/* Supervision : tableau sessions (desktop only) */}
+        <div className="hidden md:block bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
           <div className="p-4 border-b border-blue-100 pp-table-header space-y-3">
             <div className="flex justify-between items-center flex-wrap gap-2">
               <h3 className="font-semibold text-slate-800">Liste des sessions de livraison</h3>
@@ -624,97 +631,89 @@ export const SessionList: React.FC<SessionListProps> = ({
           </div>
         </div>
 
-        {/* Mobile cards — improved touch targets */}
-        <div className="md:hidden space-y-2 px-1">
+        {/* Mobile cards — cards view replaces table on mobile */}
+        <div className="md:hidden space-y-3 px-1">
           <div className="flex items-center justify-between px-1">
             <h3 className="font-semibold text-slate-800">Liste des sessions</h3>
             <span className="text-xs font-medium px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-700">
               {filtered.length} / {sessions.length} Sessions
             </span>
           </div>
-          {sessions.map(session => {
-            const status = getSessionStatus(session);
-            return (
-              <div
-                key={session.id}
-                onClick={() => onOpenSession(session)}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpenSession(session); } }}
-                className="w-full text-left bg-white rounded-xl shadow-sm border border-slate-200 p-3 active:bg-indigo-50/60 transition-colors cursor-pointer min-h-[88px]"
-              >
-                <div className="flex items-center justify-between gap-2 mb-1.5">
-                  <span className="flex items-center gap-2 min-w-0">
-                    <input
-                      type="checkbox"
-                      checked={selectedIds.has(session.id)}
-                      onClick={(e) => e.stopPropagation()}
-                      onChange={() => toggleSelect(session.id)}
-                      title="Sélectionner cette session"
-                      className="flex-shrink-0"
-                    />
-                    <span className="font-semibold text-slate-900 truncate pr-2">{session.client}</span>
-                  </span>
-                  <ChevronRight size={18} className="text-slate-300 flex-shrink-0" />
-                </div>
-                <div className="flex items-center gap-3 text-xs text-slate-500 mb-2">
-                  <span className="inline-flex items-center gap-1 whitespace-nowrap">
-                    <CalendarDays size={13} /> {formatDate(session.date)}
-                  </span>
-                  {session.invoiceNumber && (
-                    <span className="inline-flex items-center gap-1 font-mono whitespace-nowrap">
-                      <FileText size={13} /> {session.invoiceNumber}
-                    </span>
-                  )}
-                  <span className="inline-flex items-center gap-1 whitespace-nowrap">
-                    <Boxes size={13} /> {getPaletteCount(session)} palette{getPaletteCount(session) > 1 ? 's' : ''}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  {renderStatus(session)}
-                  <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-                    {session.closed ? (
-                      <button
-                        onClick={() => onReopenSession?.(session.id)}
-                        className="p-2.5 rounded-lg text-emerald-600 hover:bg-emerald-50 transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center"
-                        title="Rouvrir la session"
-                      >
-                        <Unlock size={17} />
-                      </button>
-                    ) : (
-                      <>
-                        {canEditSession && (
-                          <button
-                            onClick={() => openEditSession(session)}
-                            className="p-2.5 rounded-lg text-indigo-600 hover:bg-indigo-50 transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center"
-                            title="Modifier la session"
-                          >
-                            <Pencil size={17} />
-                          </button>
-                        )}
-                        <button
-                          onClick={() => handleClose(session)}
-                          className="p-2.5 rounded-lg text-amber-600 hover:bg-amber-50 transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center"
-                          title="Clôturer la session"
-                        >
-                          <Lock size={17} />
-                        </button>
-                      </>
-                    )}
-                    {canDeleteSession && (
-                      <button
-                        onClick={() => handleDelete(session)}
-                        className="p-2.5 rounded-lg text-rose-500 hover:bg-rose-50 transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center"
-                        title="Supprimer la session"
-                      >
-                        <Trash2 size={17} />
-                      </button>
-                    )}
+          {filtered.length === 0 ? (
+            <div className="text-center py-12 bg-white rounded-xl shadow-sm border border-slate-200">
+              <p className="text-slate-400 text-sm">Aucune session pour ce filtre.</p>
+            </div>
+          ) : (
+            filtered.map(session => {
+              const a = analyses.get(session.id);
+              const palettes = Array.from(a?.palettes || []);
+              return (
+                <div
+                  key={session.id}
+                  onClick={() => onOpenSession(session)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpenSession(session); } }}
+                  className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden cursor-pointer active:bg-indigo-50/60 transition-colors"
+                >
+                  {/* Header: Client name + status badge */}
+                  <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.has(session.id)}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={() => toggleSelect(session.id)}
+                        title="Sélectionner cette session"
+                        className="flex-shrink-0"
+                      />
+                      <span className="font-semibold text-slate-900 truncate">{session.client}</span>
+                    </div>
+                    <div onClick={(e) => e.stopPropagation()}>
+                      {renderStatus(session)}
+                    </div>
+                  </div>
+                  {/* Key info: 2-column grid */}
+                  <div className="grid grid-cols-2 gap-x-4 gap-y-2 px-4 py-3 text-sm">
+                    <div className="flex items-center gap-2 text-slate-600">
+                      <CalendarDays size={14} className="text-slate-400 flex-shrink-0" />
+                      <span>{formatDate(session.date)}</span>
+                    </div>
+                    <div className="flex items-center justify-start sm:justify-end gap-2 text-slate-600">
+                      {session.invoiceNumber ? (
+                        <span className="inline-flex items-center gap-1 font-mono">
+                          <FileText size={14} className="text-slate-400" /> {session.invoiceNumber}
+                        </span>
+                      ) : (
+                        <span className="text-slate-300">—</span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2 text-slate-600">
+                      <Boxes size={14} className="text-slate-400 flex-shrink-0" />
+                      <span>{(a?.totalColis || 0)} colis</span>
+                    </div>
+                    <div className="flex items-center justify-start sm:justify-end gap-2 text-slate-600">
+                      <Package size={14} className="text-slate-400 flex-shrink-0" />
+                      <span>{getPaletteCount(session)} palette{getPaletteCount(session) > 1 ? 's' : ''}</span>
+                    </div>
+                  </div>
+                  {/* Action button: full width, min 44px height */}
+                  <div
+                    className="px-4 py-2 border-t border-slate-100 bg-slate-50/50"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      onClick={() => onOpenSession(session)}
+                      className="w-full min-h-[44px] flex items-center justify-center gap-2 text-sm font-medium text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"
+                      title="Ouvrir la session"
+                    >
+                      <ChevronRight size={18} /> Ouvrir
+                    </button>
                   </div>
                 </div>
-              </div>
-            );
-          })}
+              );
+            })
+          )}
         </div>
       </main>
 
