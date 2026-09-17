@@ -1,5 +1,5 @@
 import React from 'react';
-import { ScanLine, ClipboardList, History, LogOut, ChevronRight } from 'lucide-react';
+import { ScanLine, ClipboardList, History, LogOut, ChevronRight, Settings } from 'lucide-react';
 import { getCompanyName } from '../services/settings';
 
 interface MobileHomeScreenProps {
@@ -7,6 +7,7 @@ interface MobileHomeScreenProps {
   onOpenSessions: () => void;
   onOpenHistory: () => void;
   onLogout: () => void;
+  onOpenSettings: () => void;
 }
 
 const cards = [
@@ -46,6 +47,15 @@ const cards = [
     shadow: 'rgba(255,59,48,0.35)',
     action: 'onLogout' as const,
   },
+  {
+    key: 'settings',
+    label: 'Paramètres',
+    hint: 'Configuration serveur et utilisateurs',
+    icon: Settings,
+    bg: '#AF50E9',
+    shadow: 'rgba(175,80,233,0.35)',
+    action: 'onOpenSettings' as const,
+  },
 ];
 
 export const MobileHomeScreen: React.FC<MobileHomeScreenProps> = ({
@@ -53,8 +63,9 @@ export const MobileHomeScreen: React.FC<MobileHomeScreenProps> = ({
   onOpenSessions,
   onOpenHistory,
   onLogout,
+  onOpenSettings,
 }) => {
-  const actions = { onOpenScanner, onOpenSessions, onOpenHistory, onLogout };
+  const actions = { onOpenScanner, onOpenSessions, onOpenHistory, onLogout, onOpenSettings };
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col pb-[calc(env(safe-area-inset-bottom)+76px)]">

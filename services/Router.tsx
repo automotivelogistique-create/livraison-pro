@@ -1,5 +1,6 @@
 // Router with AuthGuard and URL persistence
-import React, { useEffect, useState, Component, ErrorInfo, ReactNode } from 'react';
+import React, { useEffect, useState } from 'react';
+import { ReactNode } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate, Outlet } from 'react-router-dom';
 import { useAuth } from './AuthContext';
 import { useSync } from './SyncContext';
@@ -33,30 +34,48 @@ const AuthGuard: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 };
 
 // ErrorBoundary pour capturer les erreurs de rendu
-interface ErrorBoundaryProps {
-  children: ReactNode;
-}
 interface ErrorBoundaryState {
   hasError: boolean;
+  error: Error | null;
 }
-class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {
-  state: ErrorBoundaryState = { hasError: false };
+class ErrorBoundary extends React.Component<{ children: ReactNode }, ErrorBoundaryState> {
+  state: ErrorBoundaryState = { hasError: false, error: null };
 
-  static getDerivedStateFromError(): ErrorBoundaryState {
-    return { hasError: true };
+  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    return { hasError: true, error };
   }
 
-  componentDidCatch(error: Error, errorInfo: ErrorInfo): void {
+  componentDidCatch(error: Error, errorInfo: React.ErrorInfo): void {
     console.error('[ErrorBoundary] Route error:', error, errorInfo);
   }
 
+  handleReset = () => {
+    this.setState({ hasError: false, error: null });
+  };
+
   render(): ReactNode {
     if (this.state.hasError) {
+      const msg = this.state.error?.message || 'Erreur inconnue';
       return (
-        <div className="min-h-screen flex items-center justify-center p-4">
-          <div className="text-center text-red-600">
-            <h2 className="text-xl font-bold">Erreur d'application</h2>
-            <p className="mt-2">L'application a rencontré une erreur. Veuillez redémarrer.</p>
+        <div className="min-h-screen flex flex-col items-center justify-center p-4 bg-slate-50">
+          <div className="text-center text-red-600 max-w-md">
+            <h2 className="text-xl font-bold mb-2">Erreur d'application</h2>
+            <p className="mt-2 mb-4">L'application a rencontré une erreur.</p>
+            <pre className="text-xs text-left bg-red-50 border border-red-200 rounded-lg p-2 mb-4 whitespace-pre-wrap break-all">{msg}</pre>
+            <div className="flex gap-2 justify-center">
+              <button
+                onClick={this.handleReset}
+                className="px-4 py-2 bg-indigo-600 text-white text-sm rounded-lg hover:bg-indigo-700"
+              >
+                Réessayer
+              </button>
+              <button
+                onClick={() => { try { localStorage.clear(); } catch {} window.location.reload(); }}
+                className="px-4 py-2 bg-slate-600 text-white text-sm rounded-lg hover:bg-slate-700"
+              >
+                Réinitialiser les données
+              </button>
+            </div>
           </div>
         </div>
       );

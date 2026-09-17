@@ -1,95 +1,116 @@
-// ScanPage - Liste des sessions non clôturées pour scanner
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { SessionList } from './SessionList';
-import { useAuth } from '../services/AuthContext';
-import { useSync } from '../services/SyncContext';
-import { can } from '../services/permissions';
-import { getCompanyName } from '../services/settings';
-import { QuickSyncModal } from './QuickSyncModal';
-import { SettingsWindow } from './SettingsWindow';
-import { ArticleWindow } from './ArticleWindow';
-import { ClientWindow } from './ClientWindow';
-import { ExpediteurWindow } from './ExpediteurWindow';
-import { SessionFormWindow, SessionFormData } from './SessionFormWindow';
-import { loadSessions } from '../services/deliverySessions';
+import { useState, useEffect, useRef, useCallback } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { Settings, Server, Wifi, WifiOff } from 'lucide-react'
+import { enqueuePush, broadcastLocalSync, flushNow, setPushContext } from '../services/sync'
+import { useSync } from '../services/SyncContext'
+import { useAuth } from '../services/AuthContext'
+import { can } from '../services/permissions'
+import { SettingsWindow } from './SettingsWindow'
 
-export const ScanPage: React.FC = () => {
-  const { user, logout: handleLogout } = useAuth();
-  const { serverUrl, syncEnabled, syncConnected, lastSyncAt, setServerUrl, toggleSync, pullNow } = useSync();
-  const navigate = useNavigate();
-  const [showSyncModal, setShowSyncModal] = useState(false);
-  const [showSettings, setShowSettings] = useState(false);
-  const [showArticles, setShowArticles] = useState(false);
-  const [showClients, setShowClients] = useState(false);
-  const [showExpediteurs, setShowExpediteurs] = useState(false);
-  const [newSessionSignal, setNewSessionSignal] = useState(0);
-  const [sessions, setSessions] = useState(() => loadSessions());
+const ScanPage = () => {
+  const navigate = useNavigate()
+  const sync = useSync()
+  const { user } = useAuth()
 
-  const openSessions = sessions.filter(s => !s.closed);
+  const clientIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (clientIdRef.current === null) {
+      try {
+        let id = localStorage.getItem('pointagepro_client_id');
+        if (!id) {
+          id = `client-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+          localStorage.setItem('pointagepro_client_id', id);
+        }
+        clientIdRef.current = id;
+      } catch {
+        clientIdRef.current = `client-${Date.now()}`;
+      }
+    }
+  }, []);
 
-  const handleOpenSession = (session: any) => {
-    navigate(`/sessions/${session.id}`);
-  };
+  const syncEnabled = sync.syncEnabled
+  const serverUrl = sync.serverUrl
+  const [showSettings, setShowSettings] = useState(false)
 
-  const handleMenuReturn = () => {
-    navigate('/home');
-  };
+  const handleOpenSession = useCallback(() => {
+    const session = sync.sessions.find(s => s.id === sync.activeSessionId)
+    if (session && syncEnabled && serverUrl && clientIdRef.current) {
+      setPushContext(serverUrl, clientIdRef.current)
+      enqueuePush('session', session, serverUrl, clientIdRef.current)
+      broadcastLocalSync({ type: 'session', payload: session })
+      flushNow()
+    }
+    navigate('/sessions')
+  }, [sync.sessions, sync.activeSessionId, syncEnabled, serverUrl, navigate])
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col pb-[calc(env(safe-area-inset-bottom)+76px)]">
-      <header className="sticky top-0 z-20 bg-white border-b border-slate-200 shadow-sm px-4 py-3 flex items-center justify-between gap-3 pt-[env(safe-area-inset-top)]">
-        <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-2xl bg-indigo-600 flex items-center justify-center shadow-lg shadow-indigo-600/30">
-            <span className="text-white font-black text-lg">🚚</span>
-          </div>
-          <div>
-            <h1 className="text-lg font-bold text-slate-900">{getCompanyName()}</h1>
-            <p className="text-xs text-slate-500">Sessions en cours (Scan)</p>
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-          {can(user, 'MANAGE_SERVER') && (
-            <button onClick={() => setShowSyncModal(true)} className="px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-lg transition-colors">⚙️ Sync</button>
+    <div className="min-h-screen bg-slate-50 flex flex-col overflow-x-hidden">
+      <header className="sticky top-0 z-20 bg-white border-b border-slate-200 shadow-sm px-4 py-3 flex items-center justify-between gap-3">
+        <h1 className="text-lg font-bold text-slate-900">Scan</h1>
+        <div className="flex items-center gap-2 flex-shrink-0">
+          {syncEnabled ? (
+            sync.syncConnected ? (
+              <span className="hidden sm:flex items-center gap-1.5 text-xs text-emerald-400 font-semibold bg-emerald-500/10 px-2.5 py-1 rounded-full">
+                <Wifi size={14} /> Connecté
+              </span>
+            ) : (
+              <span className="hidden sm:flex items-center gap-1.5 text-xs text-amber-400 font-semibold bg-amber-500/10 px-2.5 py-1 rounded-full">
+                <WifiOff size={14} /> Connexion…
+              </span>
+            )
+          ) : (
+            <span className="hidden sm:flex items-center gap-1.5 text-xs text-slate-400 font-semibold bg-white/5 px-2.5 py-1 rounded-full">
+              <WifiOff size={14} /> Hors ligne
+            </span>
           )}
-          <button onClick={() => handleLogout()} className="px-3 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-semibold rounded-lg">Déconnexion</button>
+          {can(user, 'MANAGE_SERVER') && (
+            <button
+              onClick={() => setShowSettings(true)}
+              className="p-2 rounded-lg text-slate-300 hover:bg-white/10 hover:text-white transition-colors"
+              aria-label="Paramètres"
+              title="Paramètres serveur"
+            >
+              <Settings size={20} />
+            </button>
+          )}
+          <button
+            onClick={() => navigate('/app')}
+            className="p-2 rounded-lg text-slate-300 hover:bg-white/10 hover:text-white transition-colors"
+            aria-label="Accueil"
+            title="Retour accueil"
+          >
+            <Server size={20} />
+          </button>
         </div>
       </header>
 
-      <main className="flex-1 p-4 space-y-4">
-        <SessionList
-          sessions={openSessions}
-          onOpenSession={handleOpenSession}
-          onOpenArticles={() => setShowArticles(true)}
-          onOpenClients={() => setShowClients(true)}
-          onOpenExpediteurs={() => setShowExpediteurs(true)}
-          onOpenSyncModal={() => setShowSyncModal(true)}
-          onOpenSettings={() => setShowSettings(true)}
-          onLogout={() => handleLogout()}
-          currentUser={user}
-          serverUrl={serverUrl}
-          syncEnabled={syncEnabled}
-          syncConnected={syncConnected}
-          lastSyncAt={lastSyncAt}
-          articleCount={0}
-          clientCount={0}
-          expediteurCount={0}
-          clients={[]}
-          expediteurs={[]}
-          canEditSession={can(user, 'EDIT_SESSION')}
-          canDeleteSession={can(user, 'DELETE_SESSION')}
-          onAddSession={() => {}}
-          onUpdateSession={() => {}}
-          onDeleteSession={() => {}}
-          onCloseSession={() => {}}
-          onReopenSession={() => {}}
-          onMenuReturn={handleMenuReturn}
-          formSignal={newSessionSignal}
-        />
+      <main className="flex-1 p-4">
+        <div className="max-w-md mx-auto">
+          <p className="text-sm text-slate-600 mb-4">
+            Serveur : <span className="font-mono text-xs">{serverUrl || 'Non configuré'}</span>
+          </p>
+          <button
+            onClick={handleOpenSession}
+            className="w-full px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-lg transition-colors"
+          >
+            Ouvrir la session de scan
+          </button>
+        </div>
       </main>
 
-      {showSyncModal && <QuickSyncModal serverUrl={serverUrl} syncEnabled={syncEnabled} syncConnected={syncConnected} onSave={(u,e)=>{setServerUrl(u);toggleSync(e);setShowSyncModal(false);}} onClose={() => setShowSyncModal(false)} />}
-      {showSettings && <SettingsWindow serverUrl={serverUrl} syncEnabled={syncEnabled} syncConnected={syncConnected} onSaveServer={setServerUrl} onToggleSync={toggleSync} onPullNow={pullNow} onClose={() => setShowSettings(false)} />}
+      {showSettings && (
+        <SettingsWindow
+          serverUrl={serverUrl}
+          syncEnabled={syncEnabled}
+          syncConnected={sync.syncConnected}
+          onSaveServer={(url) => { sync.setServerUrl(url); setShowSettings(false); }}
+          onToggleSync={(on) => { sync.toggleSync(on); }}
+          onPullNow={() => { sync.pullNow(); }}
+          onClose={() => setShowSettings(false)}
+        />
+      )}
     </div>
-  );
-};
+  )
+}
+
+export default ScanPage

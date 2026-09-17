@@ -9,11 +9,15 @@ const BROADCAST_CHANNEL = 'pointagepro_local_sync';
 // BroadcastChannel pour sync multi-onglets (mode offline ou serveur désactivé)
 let localChannel: BroadcastChannel | null = null;
 
-export function getLocalChannel(): BroadcastChannel {
-  if (!localChannel && typeof BroadcastChannel !== 'undefined') {
-    localChannel = new BroadcastChannel(BROADCAST_CHANNEL);
+export function getLocalChannel(): BroadcastChannel | null {
+  try {
+    if (!localChannel && typeof BroadcastChannel !== 'undefined') {
+      localChannel = new BroadcastChannel(BROADCAST_CHANNEL);
+    }
+    return localChannel;
+  } catch {
+    return null;
   }
-  return localChannel!;
 }
 
 export function closeLocalChannel() {
@@ -27,6 +31,7 @@ export function closeLocalChannel() {
 export function broadcastLocalSync(event: { type: string; payload: any }) {
   try {
     const channel = getLocalChannel();
+    if (!channel) return;
     channel.postMessage(event);
   } catch {
     /* ignore if BroadcastChannel not supported */
@@ -139,11 +144,42 @@ export async function autoDetectServerUrl(): Promise<string | null> {
     }
   }
 
-  // 2. Fallbacks locaux standards
+  // 1b. Scan du réseau local (détecte l'IP de la machine courante via WebRTC,
+  //     puis prome les adresses du même sous-réseau)
+  const localIps = await getLocalIps();
+  for (const ip of localIps) {
+    if (ip === '127.0.0.1' || ip === '::1') continue;
+    candidates.push(`http://${ip}:3025`);
+    // Prober un petit range autour de l'IP détectée
+    const parts = ip.split('.');
+    if (parts.length === 4) {
+      const base = `${parts[0]}.${parts[1]}.${parts[2]}`;
+      for (let last = 1; last <= 254; last += 10) {
+        candidates.push(`http://${base}.${last}:3025`);
+      }
+    }
+  }
+
+  // 2. Gateways et IPs courantes du réseau local
+  const commonLocalIps = [
+    'http://192.168.1.1:3025',   'http://192.168.1.254:3025',
+    'http://192.168.0.1:3025',   'http://192.168.0.254:3025',
+    'http://10.0.0.1:3025',      'http://10.0.0.254:3025',
+    'http://10.0.1.1:3025',
+    'http://172.16.0.1:3025',    'http://172.16.1.1:3025',
+    'http://172.17.0.1:3025',    'http://172.31.0.1:3025',
+    'http://192.168.43.1:3025',  'http://192.168.50.1:3025',
+    'http://192.168.1.100:3025', 'http://192.168.0.100:3025',
+  ];
+  commonLocalIps.forEach(ip => candidates.push(ip));
+
+  // 3. Fallbacks standards
   candidates.push('http://localhost:3025');
   candidates.push('http://127.0.0.1:3025');
 
-  for (const cand of candidates) {
+  // Dédupliquer et tester
+  const unique = [...new Set(candidates)];
+  for (const cand of unique) {
     try {
       const res = await checkServerHealth(cand);
       if (res.ok) return cand;
@@ -153,6 +189,32 @@ export async function autoDetectServerUrl(): Promise<string | null> {
   }
 
   return null;
+}
+
+// Récupère les IP locales via RTCPeerConnection (WebRTC trick).
+// Fonctionne dans les navigateurs modernes et les WebView Capacitor.
+function getLocalIps(): Promise<string[]> {
+  const ips: string[] = [];
+  if (typeof window === 'undefined') return Promise.resolve(ips);
+  try {
+    const pc = new (window as any).RTCPeerConnection({ iceServers: [] });
+    pc.createDataChannel('');
+    pc.onicecandidate = (e: any) => {
+      if (e && e.candidate && e.candidate.cand) {
+        const m = e.candidate.cand.match(/(\d+\.\d+\.\d+\.\d+)/);
+        if (m && m[1] && !ips.includes(m[1])) ips.push(m[1]);
+      }
+    };
+    pc.createOffer({ iceRestart: true })
+      .then((offer: any) => pc.setLocalDescription(offer))
+      .catch(() => {});
+    // Timeout : arrêter la collecte après 2 secondes
+    setTimeout(() => { try { pc.close(); } catch {} }, 2000);
+  } catch {
+    /* WebRTC non disponible */
+  }
+  // Attendre un court instant pour collecter les candidats ICE
+  return new Promise(resolve => setTimeout(() => resolve(ips), 1500));
 }
 
 export function isSyncEnabled(): boolean {
@@ -212,6 +274,11 @@ export async function pushDelta(
       body: JSON.stringify({ type, payload, source: clientId || undefined }),
       signal: ctrl.signal,
     });
+    if (res.status === 401) {
+      try { localStorage.removeItem('auth_token'); } catch {}
+      window.location.reload();
+      return false;
+    }
     return res.ok;
   } catch {
     return false;
@@ -404,22 +471,31 @@ export function subscribeSSE(
     onStatus?: (connected: boolean) => void;
     onReconnect?: () => void;
     clientId?: string;
-    onResume?: () => void; // Appelé au retour en foreground (Capacitor)
+    onResume?: () => void;
   }
 ): () => void {
   const url = baseUrl.replace(/\/$/, '');
   let es: EventSource | null = null;
   let stopped = false;
   let wasOpen = false;
+  let reconnectAttempts = 0;
+  const MAX_RECONNECT_DELAY = 30000;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const clearReconnectTimer = () => {
+    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+  };
 
   const connect = () => {
     if (stopped) return;
+    clearReconnectTimer();
     try {
       const qs = opts?.clientId ? `?client=${encodeURIComponent(opts.clientId)}` : '';
       es = new EventSource(`${url}/api/events${qs}`);
       es.addEventListener('open', () => {
         const reconnected = wasOpen;
         wasOpen = true;
+        reconnectAttempts = 0;
         opts?.onStatus && opts.onStatus(true);
         if (reconnected) opts?.onReconnect && opts.onReconnect();
       });
@@ -434,7 +510,16 @@ export function subscribeSSE(
       });
       es.addEventListener('error', () => {
         opts?.onStatus && opts.onStatus(false);
-        // EventSource se reconnecte automatiquement (retry: 3000)
+        if (es) {
+          try { es.close(); } catch {}
+          es = null;
+        }
+        reconnectAttempts++;
+        const delay = Math.min(3000 * Math.pow(2, reconnectAttempts - 1), MAX_RECONNECT_DELAY);
+        reconnectTimer = setTimeout(() => {
+          reconnectTimer = null;
+          connect();
+        }, delay);
       });
     } catch {
       opts?.onStatus && opts.onStatus(false);
@@ -445,16 +530,18 @@ export function subscribeSSE(
 
   // Écouter le cycle de vie Capacitor pour forcer la reconnexion au retour en foreground
   const unsubscribeCapacitor = setupCapacitorAppStateListener(() => {
-    // Forcer la reconnexion SSE + flush de la file d'attente
+    clearReconnectTimer();
     if (es) {
       try { es.close(); } catch {}
     }
+    reconnectAttempts = 0;
     connect();
     opts?.onResume && opts.onResume();
   });
 
   return () => {
     stopped = true;
+    clearReconnectTimer();
     if (es) es.close();
     unsubscribeCapacitor();
   };

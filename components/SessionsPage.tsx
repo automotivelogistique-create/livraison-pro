@@ -184,3 +184,5 @@ export const SessionsPage: React.FC = () => {
     </div>
   );
 };
+
+export default SessionsPage;

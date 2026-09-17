@@ -1,6 +1,6 @@
-// HomePage - Menu Principal (4 cartes)
+// HomePage - Menu Principal (5 cartes)
 import React from 'react';
-import { ScanLine, ClipboardList, History, LogOut, ChevronRight } from 'lucide-react';
+import { ScanLine, ClipboardList, History, LogOut, ChevronRight, Settings } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { getCompanyName } from '../services/settings';
 
@@ -40,6 +40,15 @@ const cards = [
     bg: '#FF3B30',
     shadow: 'rgba(255,59,48,0.35)',
     path: '/logout',
+  },
+  {
+    key: 'settings',
+    label: 'Paramètres',
+    hint: 'Configuration serveur et utilisateurs',
+    icon: Settings,
+    bg: '#AF50E9',
+    shadow: 'rgba(175,80,233,0.35)',
+    path: '/settings',
   },
 ];
 
@@ -100,3 +109,5 @@ export const HomePage: React.FC = () => {
     </div>
   );
 };
+
+export default HomePage;

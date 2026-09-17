@@ -1,6 +1,44 @@
+# PointagePro .dockerignore — optimise le contexte Docker (build plus rapide, image plus petite)
+
+# Dépendances locales (installées dans le container)
 node_modules
-.git
-*.log
-server-data
-android
+npm-debug.log*
+
+# Build Vite
 dist
+build
+
+# Android Gradle
+android/.gradle
+android/build
+android/app/build
+android/capacitor-cordova-android-plugins/build
+
+# IDE / OS
+.vscode
+.idea
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# Git
+.git
+.gitignore
+
+# Fichiers d'environnement
+.env
+.env.local
+.env.*.local
+
+# Logs
+*.log
+logs
+
+# APK / ZIP de livraison
+*.apk
+*.zip
+
+# Docker
+.dockerignore
+docker-compose.override.yml

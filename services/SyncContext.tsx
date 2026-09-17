@@ -17,9 +17,11 @@ import {
   setupCapacitorAppStateListener,
   broadcastLocalSync,
   subscribeLocalSync,
+  normalizeServerUrl,
 } from '../services/sync';
 import { DeliverySession, Article, Client, Expediteur, InvoiceItem, ScannedItem, ColisGroupLine } from '../types';
 import { mergeSessionData, mergeById } from './utils/merge';
+import { debounce } from './utils/debounce';
 import { loadSessions, saveSessions } from '../services/deliverySessions';
 import { loadArticles, saveArticles } from '../services/articles';
 import { loadClients, saveClients } from '../services/clients';
@@ -33,8 +35,9 @@ interface SyncContextType {
   lastSyncAt: number | null;
   setServerUrl: (url: string) => void;
   toggleSync: (on: boolean) => void;
-  pullNow: () => Promise<void>;
-  testConnection: (url?: string) => Promise<{ ok: boolean; latencyMs: number; db?: string; error?: string }>;
+   pullNow: () => Promise<void>;
+   forcePullNow: () => Promise<void>;
+   testConnection: (url?: string) => Promise<{ ok: boolean; latencyMs: number; db?: string; error?: string }>;
   autoDetect: () => Promise<void>;
   _setApplyRemoteState: (fn: (remote: SyncState) => void) => void;
 
@@ -108,6 +111,7 @@ export const SyncProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const clientIdRef = useRef<string | null>(null);
   const applyRemoteStateRef = useRef<(remote: SyncState) => void>(() => {});
   const viewDirtyRef = useRef(false);
+  const activeSessionIdRef = useRef<string | null>(null);
 
   // Initialize clientIdRef
   useEffect(() => {
@@ -123,11 +127,18 @@ export const SyncProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }
   }, []);
 
-  // Applique l'URL saisie
+  // Applique l'URL saisie (et déclenche un pull immédiat si l'URL est valide)
   const applyServerUrl = useCallback((url: string) => {
-    const normalized = url.trim();
+    const normalized = normalizeServerUrl(url.trim());
     setServerUrl(normalized);
     setServerUrlState(normalized);
+    if (normalized) {
+      if (clientIdRef.current) setPushContext(normalized, clientIdRef.current);
+      flushNow().then(async () => {
+        const remote = await pullState(normalized);
+        if (remote) applyRemoteStateRef.current(remote);
+      });
+    }
   }, []);
 
   const toggleSync = useCallback((on: boolean) => {
@@ -145,6 +156,16 @@ export const SyncProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       if (remote) applyRemoteStateRef.current(remote);
     } catch (e) { console.error('[Sync] pullNow error:', e); }
   }, [syncEnabled, serverUrl]);
+
+  const forcePullNow = useCallback(async () => {
+    if (!serverUrl) return;
+    setPushContext(serverUrl, clientIdRef.current);
+    try {
+      await flushNow();
+      const remote = await pullState(serverUrl);
+      if (remote) applyRemoteStateRef.current(remote);
+    } catch (e) { console.error('[Sync] forcePullNow error:', e); }
+  }, [serverUrl]);
 
   const testConnection = useCallback(async (url?: string) => {
     const target = url || serverUrl;
@@ -164,7 +185,65 @@ export const SyncProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   // Fusion et application état distant
   const applyRemoteState = useCallback((remote: SyncState) => {
     if (!remote) return;
-    
+
+    const r = remote as any;
+
+    if (r.article) {
+      setArticles(prev => {
+        const next = mergeById(prev, [r.article]);
+        saveArticles(next);
+        return next;
+      });
+    }
+    if (r.client) {
+      setClients(prev => {
+        const next = mergeById(prev, [r.client]);
+        saveClients(next);
+        return next;
+      });
+    }
+    if (r.expediteur) {
+      setExpediteurs(prev => {
+        const next = mergeById(prev, [r.expediteur]);
+        saveExpediteurs(next);
+        return next;
+      });
+    }
+    if (r['article-deleted']) {
+      const id = r['article-deleted'].id;
+      setArticles(prev => { const next = prev.filter(a => a.id !== id); saveArticles(next); return next; });
+    }
+    if (r['client-deleted']) {
+      const id = r['client-deleted'].id;
+      setClients(prev => { const next = prev.filter(c => c.id !== id); saveClients(next); return next; });
+    }
+    if (r['expediteur-deleted']) {
+      const id = r['expediteur-deleted'].id;
+      setExpediteurs(prev => { const next = prev.filter(e => e.id !== id); saveExpediteurs(next); return next; });
+    }
+    if (r['session-deleted']) {
+      const id = r['session-deleted'].id;
+      setSessions(prev => { const next = prev.filter(s => s.id !== id); saveSessions(next); return next; });
+      if (activeSessionIdRef.current === id) {
+        setActiveSessionIdWithPersist(null);
+      }
+    }
+    if (r.session) {
+      setSessions(prev => {
+        const next = [...prev];
+        const idx = next.findIndex(s => s.id === r.session.id);
+        if (idx >= 0) {
+          const local = next[idx];
+          const pair = mergeSessionData(local, r.session);
+          next[idx] = { ...local, ...r.session, invoiceItems: pair.invoiceItems, scannedItems: pair.scannedItems, colis: pair.colis };
+        } else {
+          next.push(r.session);
+        }
+        saveSessions(next);
+        return next;
+      });
+    }
+
     setSessions(prev => {
       const merged = [...prev];
       (remote.sessions || []).forEach((rs) => {
@@ -178,9 +257,21 @@ export const SyncProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       saveSessions(merged);
       return merged;
     });
-    setArticles(prev => mergeById(prev, remote.articles));
-    setClients(prev => mergeById(prev, remote.clients));
-    setExpediteurs(prev => mergeById(prev, remote.expediteurs));
+    setArticles(prev => {
+      const next = mergeById(prev, remote.articles);
+      saveArticles(next);
+      return next;
+    });
+    setClients(prev => {
+      const next = mergeById(prev, remote.clients);
+      saveClients(next);
+      return next;
+    });
+    setExpediteurs(prev => {
+      const next = mergeById(prev, remote.expediteurs);
+      saveExpediteurs(next);
+      return next;
+    });
   }, []);
 
   applyRemoteStateRef.current = applyRemoteState;
@@ -194,18 +285,19 @@ export const SyncProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     (async () => { await flushNow(); const remote = await pullState(serverUrl); if (remote) applyRemoteState(remote); })();
 
     // SSE
+    const debouncedSseHandler = debounce((data: { type: string; payload: any }) => {
+      const { type, payload } = data;
+      if (type === 'session' || type === 'session-deleted' || type === 'article' ||
+          type === 'client' || type === 'expediteur' || type === 'article-deleted' ||
+          type === 'client-deleted' || type === 'expediteur-deleted' || type === 'full') {
+        setLastSyncAt(Date.now());
+      }
+      applyRemoteStateRef.current({ [type]: payload } as any);
+      broadcastLocalSync({ type, payload });
+    }, 500);
     const unsubSSE = subscribeSSE(
       serverUrl,
-      (data) => {
-        const { type, payload } = data;
-        if (type === 'session' || type === 'session-deleted' || type === 'article' || 
-            type === 'client' || type === 'expediteur' || type === 'article-deleted' || 
-            type === 'client-deleted' || type === 'expediteur-deleted' || type === 'full') {
-          setLastSyncAt(Date.now());
-        }
-        applyRemoteStateRef.current({ [type]: payload } as any);
-        broadcastLocalSync({ type, payload });
-      },
+      debouncedSseHandler,
       {
         clientId: clientIdRef.current,
         onStatus: (connected) => setSyncConnected(connected),
@@ -219,13 +311,26 @@ export const SyncProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       applyRemoteStateRef.current({ [data.type]: data.payload } as any);
     });
 
-    return () => { unsubSSE(); unsubLocal(); };
+    // Polling périodique (3s) — filetage SSE de repli pour rattraper les suppressions manquées
+    const pollInterval = setInterval(() => {
+      if (!syncEnabled || !serverUrl) return;
+      pullNow();
+    }, 3000);
+
+    return () => { unsubSSE(); unsubLocal(); clearInterval(pollInterval); };
   }, [syncEnabled, serverUrl]);
 
   // Auto-détection au premier lancement
   useEffect(() => {
     if (!serverUrl) {
       autoDetectServerUrl().then((detected) => { if (detected) { applyServerUrl(detected); toggleSync(true); } });
+    }
+  }, []);
+
+  // Pull garanti au démarrage de l'APK (même si sync désactivée)
+  useEffect(() => {
+    if (serverUrl) {
+      forcePullNow();
     }
   }, []);
 
@@ -263,6 +368,11 @@ export const SyncProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       setColisMap(s.colis || {});
     }
   }, [sessions, activeSessionId]);
+
+  // Ref miroir de l'id actif (accessible dans applyRemoteState sans dépendance)
+  useEffect(() => {
+    activeSessionIdRef.current = activeSessionId;
+  }, [activeSessionId]);
 
   // --- Mutations globales ---
 
@@ -329,7 +439,7 @@ export const SyncProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   return (
     <SyncContext.Provider value={{
       serverUrl, syncEnabled, syncConnected, lastSyncAt,
-      setServerUrl: applyServerUrl, toggleSync, pullNow, testConnection, autoDetect,
+      setServerUrl: applyServerUrl, toggleSync, pullNow, forcePullNow, testConnection, autoDetect,
       _setApplyRemoteState: setApplyRemoteState,
       // État global
       sessions, articles, clients, expediteurs,

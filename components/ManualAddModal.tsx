@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { X, Check } from 'lucide-react';
+import { subscribeSSE, getServerUrl, isSyncEnabled } from '../services/sync';
 
 interface ManualAddModalProps {
   open: boolean;
@@ -14,6 +15,52 @@ export const ManualAddModal: React.FC<ManualAddModalProps> = ({ open, onClose, o
   const [qty, setQty] = useState('');
   const [order, setOrder] = useState('');
   const [palette, setPalette] = useState('');
+  const [localPaletteOptions, setLocalPaletteOptions] = useState<string[]>(paletteOptions);
+
+  // Sync local paletteOptions with props
+  useEffect(() => {
+    setLocalPaletteOptions(paletteOptions);
+  }, [paletteOptions]);
+
+  // Subscribe to SSE for real-time palette updates
+  useEffect(() => {
+    if (!open) return;
+    if (!isSyncEnabled()) return;
+
+    const serverUrl = getServerUrl();
+    if (!serverUrl) return;
+
+    const unsub = subscribeSSE(
+      serverUrl,
+      (data) => {
+        const { type, payload } = data;
+        // On met à jour les palettes quand on reçoit un événement de session mise à jour
+        if (type === 'session' && payload && payload.paletteCount) {
+          const newOptions = Array.from(
+            { length: payload.paletteCount },
+            (_, i) => `PAL-${String(i + 1).padStart(3, '0')}`
+          ).concat(['TOUTES']);
+          setLocalPaletteOptions(newOptions);
+        }
+      },
+      {
+        clientId: (() => {
+          try {
+            let id = localStorage.getItem('pointagepro_client_id');
+            if (!id) {
+              id = `client-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+              localStorage.setItem('pointagepro_client_id', id);
+            }
+            return id;
+          } catch {
+            return `client-${Date.now()}`;
+          }
+        })(),
+      }
+    );
+
+    return () => unsub();
+  }, [open]);
 
   useEffect(() => {
     if (open) {
@@ -90,7 +137,7 @@ export const ManualAddModal: React.FC<ManualAddModalProps> = ({ open, onClose, o
               className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 outline-none cursor-pointer"
             >
               <option value="">Toutes / non assignée</option>
-              {paletteOptions.map((p) => (
+              {localPaletteOptions.map((p) => (
                 <option key={p} value={p}>{p}</option>
               ))}
             </select>

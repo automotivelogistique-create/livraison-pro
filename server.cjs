@@ -106,7 +106,7 @@ async function ensureSchema() {
 
 // --- Helpers de persistance ---
 function emptyState() {
-  return { sessions: [], articles: [], clients: [], expediteurs: [], updatedAt: Date.now() };
+  return { sessions: [], articles: [], clients: [], expediteurs: [], updatedAt: 0 };
 }
 
 // Mutex de persistance fichier : sérialise les lectures/modifications/écritures
@@ -131,16 +131,17 @@ function withFileLock(fn) {
 async function loadState() {
   if (usePg && pgPool) {
     try {
-      const res = await pgPool.query('SELECT entity_type, data FROM sync_entities');
+      const res = await pgPool.query('SELECT entity_type, data, updated_at FROM sync_entities');
       const state = emptyState();
       for (const row of res.rows) {
         const key = row.entity_type === 'session' ? 'sessions'
                   : row.entity_type === 'article' ? 'articles'
-                  : row.entity_type === 'client' ? 'clients'
-                  : row.entity_type === 'expediteur' ? 'expediteurs' : null;
+                : row.entity_type === 'client' ? 'clients'
+                : row.entity_type === 'expediteur' ? 'expediteurs' : null;
         if (key) state[key].push(row.data);
       }
-      state.updatedAt = Date.now();
+      // updatedAt = max des updated_at de toutes les entités
+      state.updatedAt = res.rows.reduce((max, row) => Math.max(max, row.updated_at || 0), 0);
       return state;
     } catch (e) {
       console.error('[DB] load échec, fallback fichier:', e.message);
@@ -315,6 +316,9 @@ if (SERVE_STATIC) {
 }
 
 // GET /api/sync : état complet
+// NOTE : Aucune authentification sur cet endpoint. En production, ajouter un
+// middleware d'authentification JWT/Bearer avant de déployer en entreprise.
+// Toute personne sur le réseau local peut lire et pousser des données.
 app.get('/api/sync', async (req, res) => {
   try {
     const state = await loadState();
@@ -325,6 +329,9 @@ app.get('/api/sync', async (req, res) => {
 });
 
 // POST /api/sync : push delta
+// NOTE : Aucune authentification. En production, ajouter un middleware Bearer/JWT.
+// Le paramètre `source` (clientId) est utilisé pour l'anti-écho SSE mais n'est
+// pas vérifié — toute personne peut usurper une identité de client.
 app.post('/api/sync', async (req, res) => {
   const { type, payload, source } = req.body || {};
   try {

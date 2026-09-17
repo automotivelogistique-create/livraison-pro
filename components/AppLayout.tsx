@@ -13,6 +13,8 @@ import {
   Plus,
   FileDown,
 } from 'lucide-react';
+import { User } from '../services/auth';
+import { can } from '../services/permissions';
 
 export type PpNav = 'DASHBOARD' | 'SESSIONS' | 'ANALYSES' | 'PARAMETRES' | 'INVENTORY' | 'REPORTS';
 
@@ -25,6 +27,7 @@ interface AppLayoutProps {
   syncEnabled: boolean;
   syncConnected: boolean;
   activeNav: PpNav;
+  currentUser: User | null;
   onNavigate: (nav: PpNav) => void;
   onNewScan: () => void;
   onNewSession: () => void;
@@ -46,6 +49,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
   syncEnabled,
   syncConnected,
   activeNav,
+  currentUser,
   onNavigate,
   onNewScan,
   onNewSession,
@@ -98,13 +102,15 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
               <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-pp-header" />
             </button>
             <div className="w-8 h-8 rounded-full bg-pp-primaryBtn flex items-center justify-center text-xs font-bold select-none">PP</div>
-            <button
-              onClick={onOpenSettings}
-              className="p-2 rounded-lg text-slate-300 hover:bg-white/10 hover:text-white transition-colors"
-              aria-label="Paramètres"
-            >
-              <Settings size={20} />
-            </button>
+            {can(currentUser, 'MANAGE_SERVER') && (
+              <button
+                onClick={onOpenSettings}
+                className="p-2 rounded-lg text-slate-300 hover:bg-white/10 hover:text-white transition-colors"
+                aria-label="Paramètres"
+              >
+                <Settings size={20} />
+              </button>
+            )}
             <button
               onClick={onLogout}
               className="p-2 rounded-lg text-slate-300 hover:bg-rose-500/20 hover:text-rose-300 transition-colors"

@@ -1,17 +1,21 @@
+# docker-compose.yml — Stack PointagePro (PostgreSQL + Backend + Frontend + Backup)
+# Variables d'environnement : voir .env.example
+# Lance : docker compose up -d
+
 services:
   db:
     image: postgres:16-alpine
     container_name: pointagepro-db
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${PGUSER}
-      POSTGRES_PASSWORD: ${PGPASSWORD}
-      POSTGRES_DB: ${PGDATABASE}
+      POSTGRES_USER: ${PGUSER:-pointagepro}
+      POSTGRES_PASSWORD: ${PGPASSWORD:-pointagepro_pass}
+      POSTGRES_DB: ${PGDATABASE:-pointagepro_db}
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./db-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${PGUSER} -d ${PGDATABASE}"]
+      test: ["CMD-SHELL", "pg_isready -U ${PGUSER:-pointagepro} -d ${PGDATABASE:-pointagepro_db}"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -29,9 +33,9 @@ services:
       PORT: "3025"
       PGHOST: db
       PGPORT: "5432"
-      PGUSER: ${PGUSER}
-      PGPASSWORD: ${PGPASSWORD}
-      PGDATABASE: ${PGDATABASE}
+      PGUSER: ${PGUSER:-pointagepro}
+      PGPASSWORD: ${PGPASSWORD:-pointagepro_pass}
+      PGDATABASE: ${PGDATABASE:-pointagepro_db}
     depends_on:
       db:
         condition: service_healthy
@@ -41,6 +45,11 @@ services:
       - "3025:3025"
     networks:
       - pointagepro-net
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3025/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   frontend:
     build:
@@ -51,7 +60,7 @@ services:
     depends_on:
       - backend
     ports:
-      - "${FRONTEND_PORT}:8080"
+      - "${FRONTEND_PORT:-8080}:8080"
     networks:
       - pointagepro-net
 
@@ -62,13 +71,13 @@ services:
     container_name: pointagepro-backup
     restart: unless-stopped
     environment:
-      BACKUP_INTERVAL: "${BACKUP_INTERVAL}"
-      BACKUP_KEEP: "${BACKUP_KEEP}"
+      BACKUP_INTERVAL: "${BACKUP_INTERVAL:-0 2 * * *}"
+      BACKUP_KEEP: "${BACKUP_KEEP:-7}"
       PGHOST: db
       PGPORT: "5432"
-      PGUSER: ${PGUSER}
-      PGPASSWORD: ${PGPASSWORD}
-      PGDATABASE: ${PGDATABASE}
+      PGUSER: ${PGUSER:-pointagepro}
+      PGPASSWORD: ${PGPASSWORD:-pointagepro_pass}
+      PGDATABASE: ${PGDATABASE:-pointagepro_db}
     depends_on:
       db:
         condition: service_healthy

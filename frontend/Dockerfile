@@ -1,6 +1,6 @@
 # Frontend PointagePro - construction auto du build Vite puis service Nginx.
 # Étape de build : installe les dépendances et compile (toujours la dernière UI).
-FROM node:22-alpine AS build
+FROM node:20-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund

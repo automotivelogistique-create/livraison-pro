@@ -1,4 +1,5 @@
 // SessionDetailPage - Détail session avec scanner + rapprochement
+// Utilise le SyncContext comme Single Source of Truth (pas de state local dupliqué)
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Printer, FileText, FileSpreadsheet, Menu, ChevronDown, LogOut, List, ScanLine, History, Trash2 } from 'lucide-react';
@@ -19,16 +20,13 @@ import { ClientWindow } from './ClientWindow';
 import { ExpediteurWindow } from './ExpediteurWindow';
 import { SettingsWindow } from './SettingsWindow';
 import { InvoiceItem, ScannedItem, ReconciliationStatus, DeliverySession, Article, Client, Expediteur, ColisGroupLine } from '../types';
-import { getSessionStatus, SESSION_STATUS_META, loadSessions, saveSessions } from '../services/deliverySessions';
-import { loadArticles, saveArticles, getArticleByCode } from '../services/articles';
-import { loadClients, saveClients } from '../services/clients';
-import { loadExpediteurs, saveExpediteurs } from '../services/expediteurs';
+import { getSessionStatus, SESSION_STATUS_META } from '../services/deliverySessions';
 import { computeColisGroups } from '../services/colis';
 import { useAuth } from '../services/AuthContext';
 import { useSync } from '../services/SyncContext';
 import { can } from '../services/permissions';
 import { getCompanyName } from '../services/settings';
-import { enqueuePush, addSessionPrunes, setPushContext, broadcastLocalSync } from '../services/sync';
+import { enqueuePush, addSessionPrunes, setPushContext, broadcastLocalSync, flushNow } from '../services/sync';
 import { mergeSessionData, mergeById } from '../services/utils/merge';
 
 const ALL_PALETTES = 'TOUTES';
@@ -42,50 +40,9 @@ export const SessionDetailPage: React.FC = () => {
   const navigate = useNavigate();
   const { user, logout: handleLogout } = useAuth();
   const sync = useSync();
-  
-  // Identifiant client unique (anti-écho SSE + suivi)
-  const clientIdRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (clientIdRef.current === null) {
-      try {
-        let id = localStorage.getItem('pointagepro_client_id');
-        if (!id) {
-          id = `client-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-          localStorage.setItem('pointagepro_client_id', id);
-        }
-        clientIdRef.current = id;
-      } catch { clientIdRef.current = `client-${Date.now()}`; }
-    }
-  }, []);
-  
-  const [sessions, setSessions] = useState<DeliverySession[]>(() => loadSessions());
-  const [articles] = useState<Article[]>(() => loadArticles());
-  const [clients] = useState<Client[]>(() => loadClients());
-  const [expediteurs] = useState<Expediteur[]>(() => loadExpediteurs());
-  const [activeSessionId, setActiveSessionId] = useState<string | null>(sessionId || null);
-  const [currentPalette, setCurrentPalette] = useState<string>('');
-  const [manualFormOpen, setManualFormOpen] = useState(false);
-  const [historyOpen, setHistoryOpen] = useState(false);
-  const [invoiceItems, setInvoiceItems] = useState<InvoiceItem[]>([]);
-  const [scannedItems, setScannedItems] = useState<ScannedItem[]>([]);
-  const [colisMap, setColisMap] = useState<Record<string, ColisGroupLine[]>>({});
-  const [showSyncModal, setShowSyncModal] = useState(false);
-  const [showSettings, setShowSettings] = useState(false);
-  const [showAdminMenu, setShowAdminMenu] = useState(false);
-  const [showArticles, setShowArticles] = useState(false);
-  const [showClients, setShowClients] = useState(false);
-  const [showExpediteurs, setShowExpediteurs] = useState(false);
-  const [printPalette, setPrintPalette] = useState<string | null>(null);
-  const [prepareBy, setPrepareBy] = useState<string>(() => {
-    try { return localStorage.getItem('pointagepro_prepare_by') || ''; } catch { return ''; }
-  });
-  
-  const adminMenuRef = useRef<HTMLDivElement>(null);
-  const viewDirtyRef = useRef(false);
-  const activeSessionIdRef = useRef<string | null>(null);
-  // clientIdRef déjà déclaré plus haut (ligne 47)
 
-  // Initialize clientIdRef on mount
+  // Identifiant client unique - initialisé via useEffect pour éviter la race condition
+  const clientIdRef = useRef<string | null>(null);
   useEffect(() => {
     if (clientIdRef.current === null) {
       try {
@@ -101,18 +58,47 @@ export const SessionDetailPage: React.FC = () => {
     }
   }, []);
 
-  const activeSession = sessions.find(s => s.id === activeSessionId) || null;
-  const isClosed = activeSession?.closed === true;
-  const isMobile = useIsMobile();
+  // --- Utilise le state global du SyncContext (Single Source of Truth) ---
+  // Plus de duplication locale : on utilise sync.sessions, sync.invoiceItems, etc.
+  const sessions = sync.sessions;
+  const articles = sync.articles;
+  const clients = sync.clients;
+  const expediteurs = sync.expediteurs;
+  const activeSessionId = sync.activeSessionId;
+  const invoiceItems = sync.invoiceItems;
+  const scannedItems = sync.scannedItems;
+  const colisMap = sync.colisMap;
+  const setInvoiceItems = sync.setInvoiceItems;
+  const setScannedItems = sync.setScannedItems;
+  const setColisMap = sync.setColisMap;
+  const setActiveSessionId = sync.setActiveSessionId;
 
-  // Set push context
+  // UI state local (non partagé - OK)
+  const [currentPalette, setCurrentPalette] = useState<string>(ALL_PALETTES);
+  const [manualFormOpen, setManualFormOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [showSyncModal, setShowSyncModal] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [showAdminMenu, setShowAdminMenu] = useState(false);
+  const [showArticles, setShowArticles] = useState(false);
+  const [showClients, setShowClients] = useState(false);
+  const [showExpediteurs, setShowExpediteurs] = useState(false);
+  const [printPalette, setPrintPalette] = useState<string | null>(null);
+  const [view, setView] = useState<'HOME' | 'SESSION_LIST' | 'SCAN_LIST' | 'SESSION'>('SESSION');
+
+  // Refs
+  const adminMenuRef = useRef<HTMLDivElement>(null);
+  const viewDirtyRef = useRef(false);
+  const lastScanPerLabelRef = useRef<Map<string, number>>(new Map());
+
+  // Set push context on mount / when sync settings change
   useEffect(() => {
     if (sync.syncEnabled && sync.serverUrl) {
-      setPushContext(sync.serverUrl, clientIdRef.current || 'unknown');
+      setPushContext(sync.serverUrl, clientIdRef.current);
     }
-  }, [sync.syncEnabled, sync.serverUrl]);
+  }, [sync.syncEnabled, sync.serverUrl, clientIdRef.current]);
 
-  // Load session on mount
+  // Load session on mount - set active session from URL param
   useEffect(() => {
     if (sessionId) {
       const session = sessions.find(s => s.id === sessionId);
@@ -122,87 +108,99 @@ export const SessionDetailPage: React.FC = () => {
         setScannedItems(session.scannedItems || []);
         setColisMap(session.colis || {});
         setCurrentPalette(ALL_PALETTES);
+        setView('SESSION');
       } else {
         navigate('/sessions');
       }
     }
-  }, [sessionId, sessions, navigate]);
+  }, [sessionId, sessions, navigate, setActiveSessionId, setInvoiceItems, setScannedItems, setColisMap]);
 
-  // Sync push when local changes occur
+  // Sync push when local changes occur (invoiceItems, scannedItems, colisMap)
   useEffect(() => {
     if (!sync.syncEnabled || !sync.serverUrl || !activeSessionId) return;
     if (!viewDirtyRef.current) return;
-    
+
     viewDirtyRef.current = false;
     const session = sessions.find(s => s.id === activeSessionId);
     if (!session) return;
-    
+
     const updated = { ...session, invoiceItems, scannedItems, colis: colisMap };
     const next = sessions.map((s) => (s.id === activeSessionId ? updated : s));
-    saveSessions(next);
-    setSessions(next);
-    
+    sync.updateSession(activeSessionId, { invoiceItems, scannedItems, colis: colisMap });
+
     enqueuePush('session', updated, sync.serverUrl, clientIdRef.current);
-    
-    // Broadcast local sync for multi-tab
+    flushNow();
     broadcastLocalSync({
       type: 'session',
       payload: { id: activeSessionId, invoiceItems, scannedItems, colis: colisMap }
     });
   }, [sync.syncEnabled, sync.serverUrl, activeSessionId, invoiceItems, scannedItems, colisMap, sessions]);
 
-  // Mirror from remote session changes
-  useEffect(() => {
-    if (!mirrorPendingRef.current) return;
-    mirrorPendingRef.current = false;
-    const s = sessions.find((x) => x.id === activeSessionId);
-    if (!s) return;
-    setInvoiceItems(s.invoiceItems || []);
-    setScannedItems(s.scannedItems || []);
-    setColisMap(s.colis || {});
-  }, [sessions, activeSessionId]);
+  // Sync push effect - uses sync.updateSession to persist in global state
+  // (handled by the useEffect above via viewDirtyRef)
+
+  // Derived state
+  const activeSession = sessions.find(s => s.id === activeSessionId) || null;
+  const isClosed = activeSession?.closed === true;
+  const isMobile = useIsMobile();
+
+  // Load session handler (called from openSession in parent or navigation)
+  const loadSession = useCallback((id: string) => {
+    const session = sessions.find(s => s.id === id);
+    if (session) {
+      setActiveSessionId(session.id);
+      setInvoiceItems(session.invoiceItems || []);
+      setScannedItems(session.scannedItems || []);
+      setColisMap(session.colis || {});
+      setCurrentPalette(ALL_PALETTES);
+      setView('SESSION');
+    }
+  }, [sessions, setActiveSessionId, setInvoiceItems, setScannedItems, setColisMap]);
+
+  // Helper: trigger flush after push
+  const flushPushes = useCallback(async () => {
+    if (sync.syncEnabled && sync.serverUrl && clientIdRef.current) {
+      await flushNow();
+    }
+  }, [sync.syncEnabled, sync.serverUrl, clientIdRef.current]);
 
   // Back to list
-  const backToList = () => {
+  const backToList = useCallback(() => {
     if (activeSessionId) {
       const cur = sessions.find((s) => s.id === activeSessionId);
       if (cur) {
-        const updated = { 
-          ...cur, 
-          invoiceItems, 
-          scannedItems, 
-          paletteId: currentPalette && currentPalette !== ALL_PALETTES ? currentPalette : undefined, 
-          colis: colisMap 
+        const updated = {
+          ...cur,
+          invoiceItems,
+          scannedItems,
+          paletteId: currentPalette && currentPalette !== ALL_PALETTES ? currentPalette : undefined,
+          colis: colisMap,
         };
-        const next = sessions.map((s) => (s.id === activeSessionId ? updated : s));
-        saveSessions(next);
-        setSessions(next);
-        viewDirtyRef.current = false;
+        sync.updateSession(activeSessionId, updated);
+
         if (sync.syncEnabled && sync.serverUrl) {
           enqueuePush('session', updated, sync.serverUrl, clientIdRef.current);
           broadcastLocalSync({ type: 'session', payload: updated });
         }
       }
     }
-    navigate('/sessions');
+    setView('SESSION_LIST');
     setActiveSessionId(null);
-  };
+  }, [activeSessionId, sessions, invoiceItems, scannedItems, colisMap, currentPalette, sync]);
 
   const handleMenuReturn = useCallback(() => {
     backToList();
   }, [backToList]);
 
-  // Debounce for labels
-  const lastScanPerLabelRef = useRef<Map<string, number>>(new Map());
-
+  // Handle scan
   const handleScan = useCallback((barcodeString: string) => {
     if (isClosed) return;
-    
+
     const now = Date.now();
     const clean = barcodeString.replace(/[\r\n\t]+/g, '').trim();
     const parts = clean.split(/;\s*/);
     let scannedCableCode = '', scannedQuantity = 0, scannedOrderNumber = '', isValidFormat = false;
-    
+
     if (parts.length >= 3 && parts[0].trim() && parts[1].trim()) {
       scannedCableCode = parts[0].trim();
       scannedQuantity = parseInt(parts[1].trim().replace(/[^0-9]/g, '')) || 0;
@@ -243,10 +241,12 @@ export const SessionDetailPage: React.FC = () => {
       quantity: scannedQuantity,
       orderNumber: scannedOrderNumber,
       paletteId: currentPalette,
-      timestamp: new Date(now)
+      timestamp: new Date(now),
     };
+
+    // Update global state via context
     setScannedItems(prev => [newItem, ...prev]);
-    
+
     // Feedback haptique + sonore
     try {
       Haptics.impact({ style: ImpactStyle.Medium });
@@ -263,34 +263,20 @@ export const SessionDetailPage: React.FC = () => {
       osc.stop(ctx.currentTime + 0.15);
     } catch {}
 
+    // Update lastScanAt in global state
     if (activeSessionId) {
-      setSessions(prev => prev.map(s => s.id === activeSessionId ? { ...s, lastScanAt: now } : s));
-      
-      // SYNCHRONISATION TEMPS RÉEL - push vers serveur via file séquentielle
-      if (sync.syncEnabled && sync.serverUrl && clientIdRef.current) {
-        const session = sessions.find(s => s.id === activeSessionId);
-        if (session) {
-          const updatedSession = {
-            ...session,
-            scannedItems: [newItem, ...session.scannedItems],
-            lastScanAt: now
-          };
-          enqueuePush('session', updatedSession, sync.serverUrl, clientIdRef.current);
-          broadcastLocalSync({ type: 'session', payload: updatedSession });
-        }
-      }
+      sync.updateSession(activeSessionId, { lastScanAt: now });
     }
-  }, [isClosed, currentPalette, activeSessionId, sync.syncEnabled, sync.serverUrl, sessions, clientIdRef]);
+
+  }, [isClosed, currentPalette, activeSessionId, sync, setScannedItems]);
 
   // Delete scan with proper sync
   const handleDeleteScan = useCallback((scanId: string) => {
-    const scanToDelete = scannedItems.find(s => s.id === scanId);
-    if (!scanToDelete) return;
-    
     viewDirtyRef.current = true;
+
     setScannedItems(prev => {
       const next = prev.filter(s => s.id !== scanId);
-      
+
       // SYNCHRONISATION TEMPS RÉEL - push vers serveur
       if (activeSessionId && sync.syncEnabled && sync.serverUrl && clientIdRef.current) {
         addSessionPrunes(activeSessionId, [scanId], []);
@@ -303,14 +289,18 @@ export const SessionDetailPage: React.FC = () => {
       }
       return next;
     });
-  }, [scannedItems, activeSessionId, sync.syncEnabled, sync.serverUrl, sessions, clientIdRef]);
+  }, [scannedItems, activeSessionId, sync.syncEnabled, sync.serverUrl, sessions, clientIdRef, setScannedItems]);
 
   const handleUpdateColis = useCallback((key: string, lines: ColisGroupLine[]) => {
     if (isClosed) return;
     viewDirtyRef.current = true;
+
     setColisMap(prev => {
       const next = { ...prev, [key]: lines };
-      if (activeSessionId && sync.syncEnabled && sync.serverUrl && clientIdRef.current) {
+      if (activeSessionId) {
+        sync.updateSession(activeSessionId, { colis: next });
+      }
+      if (sync.syncEnabled && sync.serverUrl && clientIdRef.current) {
         const session = sessions.find(s => s.id === activeSessionId);
         if (session) {
           const updatedSession = { ...session, colis: next };
@@ -320,12 +310,13 @@ export const SessionDetailPage: React.FC = () => {
       }
       return next;
     });
-  }, [isClosed, activeSessionId, sync.syncEnabled, sync.serverUrl, sessions, clientIdRef, setColisMap]);
+  }, [isClosed, activeSessionId, sync.syncEnabled, sync.serverUrl, sessions, clientIdRef, setColisMap, sync]);
 
   const handleAssignPalette = useCallback((key: string, qtyPerColis: number, palette: string) => {
     if (isClosed) return;
     viewDirtyRef.current = true;
     const targetPal = (palette || '').trim();
+
     setScannedItems(prev => {
       const updatedItems = prev.map(s => {
         if (s.cableCode + '-' + s.orderNumber === key) {
@@ -333,28 +324,46 @@ export const SessionDetailPage: React.FC = () => {
         }
         return s;
       });
-      if (activeSessionId && sync.syncEnabled && sync.serverUrl && clientIdRef.current) {
-        const session = sessions.find(s => s.id === activeSessionId);
-        if (session) {
-          enqueuePush('session', { ...session, scannedItems: updatedItems, colis: colisMap }, sync.serverUrl, clientIdRef.current);
-          broadcastLocalSync({ type: 'session', payload: { id: activeSessionId, scannedItems: updatedItems } });
+      // Also update colisMap entries for this row with the new palette
+      if (colisMap[key]) {
+        const updatedColis = {
+          ...colisMap,
+          [key]: colisMap[key].map(line => ({ ...line, palette: targetPal })),
+        };
+        if (activeSessionId) {
+          sync.updateSession(activeSessionId, { colis: updatedColis });
+        }
+        if (sync.syncEnabled && sync.serverUrl && clientIdRef.current) {
+          const session = sessions.find(s => s.id === activeSessionId);
+          if (session) {
+            enqueuePush('session', { ...session, scannedItems: updatedItems, colis: updatedColis }, sync.serverUrl, clientIdRef.current);
+            broadcastLocalSync({ type: 'session', payload: { id: activeSessionId, scannedItems: updatedItems, colis: updatedColis } });
+          }
+        }
+      } else {
+        if (activeSessionId && sync.syncEnabled && sync.serverUrl && clientIdRef.current) {
+          const session = sessions.find(s => s.id === activeSessionId);
+          if (session) {
+            enqueuePush('session', { ...session, scannedItems: updatedItems, colis: colisMap }, sync.serverUrl, clientIdRef.current);
+            broadcastLocalSync({ type: 'session', payload: { id: activeSessionId, scannedItems: updatedItems } });
+          }
         }
       }
       return updatedItems;
     });
-  }, [isClosed, activeSessionId, sync.syncEnabled, sync.serverUrl, sessions, clientIdRef, colisMap]);
+  }, [isClosed, activeSessionId, sync.syncEnabled, sync.serverUrl, sessions, clientIdRef, colisMap, setScannedItems, sync]);
 
   // Manual add item with full sync
   const handleManualAddItem = useCallback((cableCode: string, quantity: number, orderNumber: string, paletteId: string) => {
     if (isClosed) return;
     viewDirtyRef.current = true;
-    
+
     const invId = `MAN-${Date.now()}-${cableCode}-${orderNumber}`;
     setInvoiceItems(prev => {
       if (prev.some(i => i.id === invId)) return prev;
       return [...prev, { id: invId, cableCode, orderNumber, expectedQuantity: quantity }];
     });
-    
+
     const newScannedItem: ScannedItem = {
       id: nextScanId(),
       originalBarcode: `${cableCode};${quantity};${orderNumber}`,
@@ -365,7 +374,7 @@ export const SessionDetailPage: React.FC = () => {
       timestamp: new Date(),
     };
     setScannedItems(prev => [newScannedItem, ...prev]);
-    
+
     // SYNCHRONISATION TEMPS RÉEL - push vers serveur via file séquentielle + broadcast
     if (activeSessionId && sync.syncEnabled && sync.serverUrl && clientIdRef.current) {
       const session = sessions.find(s => s.id === activeSessionId);
@@ -374,25 +383,14 @@ export const SessionDetailPage: React.FC = () => {
           ...session,
           invoiceItems: [...session.invoiceItems, { id: invId, cableCode, orderNumber, expectedQuantity: quantity }],
           scannedItems: [newScannedItem, ...session.scannedItems],
-          lastScanAt: Date.now()
+          lastScanAt: Date.now(),
         };
         enqueuePush('session', updatedSession, sync.serverUrl, clientIdRef.current);
         broadcastLocalSync({ type: 'session', payload: updatedSession });
-        
-        // Also send direct SSE push for immediate update
-        fetch(`${sync.serverUrl}/api/sessions/${activeSessionId}/scan`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ 
-            scannedItem: newScannedItem,
-            sessionId: activeSessionId,
-            manualAdd: true,
-            invoiceItem: { id: invId, cableCode, orderNumber, expectedQuantity: quantity }
-          })
-        }).catch(() => {});
+        // ✅ SUPPRIMÉ: fetch() vers /api/sessions/:id/scan qui n'existe pas
       }
     }
-  }, [isClosed, currentPalette, activeSessionId, sync.syncEnabled, sync.serverUrl, sessions, clientIdRef]);
+  }, [isClosed, currentPalette, activeSessionId, sync.syncEnabled, sync.serverUrl, sessions, clientIdRef, setInvoiceItems, setScannedItems]);
 
   // Reconciliation data
   const reconciliationData = useMemo(() => {
@@ -417,7 +415,7 @@ export const SessionDetailPage: React.FC = () => {
         item: inv,
         scannedQuantity,
         status,
-        diff: scannedQuantity - inv.expectedQuantity
+        diff: scannedQuantity - inv.expectedQuantity,
       });
     });
     qtyByKey.forEach((qty, key) => {
@@ -429,7 +427,7 @@ export const SessionDetailPage: React.FC = () => {
         item: { id: `EXTRA-${key}`, cableCode, orderNumber, expectedQuantity: 0 },
         scannedQuantity: qty,
         status: 'EXTRA',
-        diff: qty
+        diff: qty,
       });
     });
     return Array.from(statusByKey.values());
@@ -461,12 +459,12 @@ export const SessionDetailPage: React.FC = () => {
     const removedIds = scannedItems
       .filter((s) => s.cableCode === row.item.cableCode && s.orderNumber === row.item.orderNumber)
       .map((s) => s.id);
-    if (activeSessionId) addSessionPrunes(activeSessionId, removedIds);
-    
+
     setScannedItems(prev => {
       const kept = prev.filter(s => !(s.cableCode === row.item.cableCode && s.orderNumber === row.item.orderNumber));
       if (newQuantity <= 0) {
         if (activeSessionId && sync.syncEnabled && sync.serverUrl && clientIdRef.current) {
+          addSessionPrunes(activeSessionId, removedIds);
           const session = sessions.find(s => s.id === activeSessionId);
           if (session) {
             enqueuePush('session', { ...session, scannedItems: kept }, sync.serverUrl, clientIdRef.current);
@@ -484,8 +482,9 @@ export const SessionDetailPage: React.FC = () => {
         paletteId: currentPalette && currentPalette !== ALL_PALETTES ? currentPalette : '',
         timestamp: new Date(),
       };
-      
+
       if (activeSessionId && sync.syncEnabled && sync.serverUrl && clientIdRef.current) {
+        addSessionPrunes(activeSessionId, removedIds);
         const session = sessions.find(s => s.id === activeSessionId);
         if (session) {
           const newItems = [scan, ...kept];
@@ -502,45 +501,71 @@ export const SessionDetailPage: React.FC = () => {
     if (isClosed) return;
     viewDirtyRef.current = true;
     const isExtra = row.item.expectedQuantity === 0;
-    
+    const rowKey = `${row.item.cableCode}-${row.item.orderNumber}`;
+
     if (isExtra) {
       const removedIds = scannedItems
         .filter((s) => s.cableCode === row.item.cableCode && s.orderNumber === row.item.orderNumber)
         .map((s) => s.id);
-      if (activeSessionId) addSessionPrunes(activeSessionId, removedIds);
-      
+
       setScannedItems(prev => {
         const next = prev.filter(s => !(s.cableCode === row.item.cableCode && s.orderNumber === row.item.orderNumber));
+        // Also clean up colisMap entries for this row
+        setColisMap(prevColis => {
+          const cleanColis = { ...prevColis };
+          delete cleanColis[rowKey];
+          if (activeSessionId) {
+            sync.updateSession(activeSessionId, { colis: cleanColis });
+          }
+          return cleanColis;
+        });
         if (activeSessionId && sync.syncEnabled && sync.serverUrl && clientIdRef.current) {
+          addSessionPrunes(activeSessionId, removedIds);
           const session = sessions.find(s => s.id === activeSessionId);
           if (session) {
-            enqueuePush('session', { ...session, scannedItems: next }, sync.serverUrl, clientIdRef.current);
-            broadcastLocalSync({ type: 'session', payload: { id: activeSessionId, scannedItems: next } });
+            enqueuePush('session', { ...session, scannedItems: next, colis: { ...colisMap, [rowKey]: undefined } }, sync.serverUrl, clientIdRef.current);
+            broadcastLocalSync({ type: 'session', payload: { id: activeSessionId, scannedItems: next, colis: { ...colisMap, [rowKey]: undefined } } });
           }
         }
         return next;
       });
     } else {
-      if (activeSessionId) addSessionPrunes(activeSessionId, [], [row.item.id]);
+      const removedScanIds = scannedItems
+        .filter((s) => s.cableCode === row.item.cableCode && s.orderNumber === row.item.orderNumber)
+        .map((s) => s.id);
+
       setInvoiceItems(prev => prev.filter(inv => inv.id !== row.item.id));
-      
-      // Sync invoice deletion
-      if (activeSessionId && sync.syncEnabled && sync.serverUrl && clientIdRef.current) {
-        const session = sessions.find(s => s.id === activeSessionId);
-        if (session) {
-          const updatedSession = {
-            ...session,
-            invoiceItems: session.invoiceItems.filter(i => i.id !== row.item.id),
-            _pruneInvoiceIds: [...(session._pruneInvoiceIds || []), row.item.id]
-          };
-          enqueuePush('session', updatedSession, sync.serverUrl, clientIdRef.current);
-          broadcastLocalSync({ type: 'session', payload: updatedSession });
+      // Also purge associated scans
+      setScannedItems(prev => {
+        const nextScans = prev.filter(s => !(s.cableCode === row.item.cableCode && s.orderNumber === row.item.orderNumber));
+        // Clean colisMap
+        setColisMap(prevColis => {
+          const cleanColis = { ...prevColis };
+          delete cleanColis[rowKey];
+          if (activeSessionId) {
+            sync.updateSession(activeSessionId, { colis: cleanColis });
+          }
+          return cleanColis;
+        });
+        if (activeSessionId && sync.syncEnabled && sync.serverUrl && clientIdRef.current) {
+          addSessionPrunes(activeSessionId, removedScanIds, [row.item.id]);
+          const session = sessions.find(s => s.id === activeSessionId);
+          if (session) {
+            const updatedSession = {
+              ...session,
+              invoiceItems: session.invoiceItems.filter(i => i.id !== row.item.id),
+              scannedItems: nextScans,
+            };
+            enqueuePush('session', updatedSession, sync.serverUrl, clientIdRef.current);
+            broadcastLocalSync({ type: 'session', payload: updatedSession });
+          }
         }
-      }
+        return nextScans;
+      });
     }
   };
 
-  // Watcher : polling lastSyncAt pour auto-pull des changements distants
+  // Watcher : polling lastSyncAt pour auto-pull des changements distaux
   useEffect(() => {
     let timeoutId: NodeJS.Timeout | null = null;
     const checkAndPull = async () => {
@@ -558,42 +583,7 @@ export const SessionDetailPage: React.FC = () => {
     };
   }, [sync.lastSyncAt, sync.syncEnabled, sync.serverUrl, sync.pullNow]);
 
-  // Restore session from localStorage
-  useEffect(() => {
-    if (activeSessionId && sessions.length > 0) {
-      const session = sessions.find(s => s.id === activeSessionId);
-      if (session) {
-        setInvoiceItems(session.invoiceItems || []);
-        setScannedItems(session.scannedItems || []);
-        setColisMap(session.colis || {});
-        setCurrentPalette(ALL_PALETTES);
-        setView('SESSION');
-      } else {
-        saveActiveSessionId(null);
-        setActiveSessionId(null);
-      }
-    }
-  }, [activeSessionId, sessions]);
-
-  // Ref for active session id
-  useEffect(() => {
-    activeSessionIdRef.current = activeSessionId;
-    if (!activeSessionId) viewDirtyRef.current = false;
-  }, [activeSessionId]);
-
-  // Ref miroir
-  const saveActiveSessionId = (id: string | null) => {
-    try {
-      if (id) localStorage.setItem('pointagepro_active_session_id', id);
-      else localStorage.removeItem('pointagepro_active_session_id');
-    } catch {}
-  };
-
-  const [view, setView] = useState<'HOME' | 'SESSION_LIST' | 'SCAN_LIST' | 'SESSION'>('HOME');
-  const [newSessionSignal, setNewSessionSignal] = useState(0);
-
-  // ... reste du composant (header, navigation, modales) ...
-  
+  // Handle print palette
   const handlePrintPalette = async () => {
     if (!currentPalette || currentPalette === ALL_PALETTES) {
       alert('Saisissez d\'abord un numéro de palette (autre que « Tous »).');
@@ -626,47 +616,51 @@ export const SessionDetailPage: React.FC = () => {
     }
   };
 
-  // Navigation handlers
-  const openSession = (session: DeliverySession) => {
-    setActiveSessionId(session.id);
-    saveActiveSessionId(session.id);
-    setInvoiceItems(session.invoiceItems || []);
-    setScannedItems(session.scannedItems || []);
-    setColisMap(session.colis || {});
-    setCurrentPalette(ALL_PALETTES);
-    setView('SESSION');
+  // Export PDF
+  const handleExportPDF = () => {
+    if (!activeSession) return;
+    const doc = new jsPDF();
+    doc.text(`Session: ${activeSession.client}`, 10, 10);
+    doc.text(`Date: ${activeSession.date}`, 10, 20);
+    doc.text(`Statut: ${getSessionStatus(activeSession) === 'TERMINEE' ? 'Terminée' : 'En cours'}`, 10, 30);
+    doc.text(`Articles scannés: ${scannedItems.length}`, 10, 40);
+    doc.text(`Palettes: ${distinctPalettes}`, 10, 50);
+    doc.save(`session-${activeSession.id}.pdf`);
   };
 
-  const backToListSession = () => {
-    if (activeSessionId) {
-      const cur = sessions.find((s) => s.id === activeSessionId);
-      if (cur) {
-        const updated = {
-          ...cur,
-          invoiceItems,
-          scannedItems,
-          paletteId: currentPalette && currentPalette !== ALL_PALETTES ? currentPalette : undefined,
-          colis: colisMap,
-        };
-        const next = sessions.map((s) => (s.id === activeSessionId ? updated : s));
-        saveSessions(next);
-        setSessions(next);
-        viewDirtyRef.current = false;
-        if (sync.syncEnabled && sync.serverUrl) {
-          enqueuePush('session', updated, sync.serverUrl, clientIdRef.current);
-          broadcastLocalSync({ type: 'session', payload: updated });
-        }
-      }
-    }
-    setView('SESSION_LIST');
-    setActiveSessionId(null);
-    saveActiveSessionId(null);
+  // Export Excel
+  const handleExportExcel = () => {
+    if (!activeSession) return;
+    const ws = XLSX.utils.json_to_sheet([
+      { client: activeSession.client, date: activeSession.date, sessions: scannedItems.length },
+    ]);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Session');
+    const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+    const blob = new Blob([wbout], { type: 'application/octet-stream' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `session-${activeSession.id}.xlsx`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
+
+  const adminMenuItems = [
+    { label: 'Articles', onClick: () => setShowArticles(true) },
+    { label: 'Clients', onClick: () => setShowClients(true) },
+    { label: 'Expéditeurs', onClick: () => setShowExpediteurs(true) },
+    { label: 'Paramètres', onClick: () => setShowSettings(true) },
+  ];
+
+  if (!activeSessionId) {
+    return null;
+  }
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col overflow-x-hidden">
       <header className="sticky top-0 z-20 bg-white border-b border-slate-200 shadow-sm px-4 py-3 flex items-center justify-between gap-3">
-        <button onClick={backToListSession} className="p-2 rounded-xl hover:bg-slate-100"><ArrowLeft size={22} /></button>
+        <button onClick={backToList} className="p-2 rounded-xl hover:bg-slate-100"><ArrowLeft size={22} /></button>
         <div className="flex-1 min-w-0">
           <h1 className="text-lg font-bold text-slate-900 truncate">{activeSession?.client || 'Session'}</h1>
           <p className="text-xs text-slate-500">{activeSession?.date}</p>
@@ -684,25 +678,35 @@ export const SessionDetailPage: React.FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="bg-white p-4 rounded-xl border border-slate-200">
             <label className="block text-sm font-medium text-slate-700 mb-2">Palette</label>
-            <select 
-              value={currentPalette} 
-              onChange={e => setCurrentPalette(e.target.value)} 
+            <select
+              value={currentPalette}
+              onChange={e => setCurrentPalette(e.target.value)}
               disabled={isClosed}
               className="w-full px-4 py-2 border border-slate-300 rounded-lg"
             >
               <option value={ALL_PALETTES}>Tous</option>
-              {Array.from({length: activeSession?.paletteCount || 1}, (_, i) => `PAL-${String(i+1).padStart(3,'0')}`).map(p => (
+              {Array.from({ length: activeSession?.paletteCount || 1 }, (_, i) => `PAL-${String(i + 1).padStart(3, '0')}`).map(p => (
                 <option key={p} value={p}>{p}</option>
               ))}
             </select>
           </div>
-          <CameraScanner 
-            onScan={handleScan} 
+          <CameraScanner
+            onScan={handleScan}
             disabled={!currentPalette || currentPalette === ALL_PALETTES || isClosed}
             onManualAddClick={() => setManualFormOpen(true)}
             onShowHistory={() => setHistoryOpen(true)}
           />
         </div>
+
+        {/* Stats */}
+        <StatsCards
+          totalExpected={totalExpected}
+          totalScanned={totalScanned}
+          errorCount={errorCount}
+          partialCount={partialCount}
+          missingCount={missingCount}
+          distinctPalettes={distinctPalettes}
+        />
 
         {/* Reconciliation */}
         <ReconciliationTable
@@ -713,7 +717,7 @@ export const SessionDetailPage: React.FC = () => {
           scannedItems={scannedItems}
           locked={isClosed}
           canEdit={can(user, 'EDIT_SESSION')}
-          paletteOptions={Array.from({length: activeSession?.paletteCount || 1}, (_, i) => `PAL-${String(i+1).padStart(3,'0')}`)}
+          paletteOptions={Array.from({ length: activeSession?.paletteCount || 1 }, (_, i) => `PAL-${String(i + 1).padStart(3, '0')}`)}
           activePalette={currentPalette}
           onEditRow={handleEditRow}
           onDeleteRow={handleDeleteRow}
@@ -721,44 +725,65 @@ export const SessionDetailPage: React.FC = () => {
           onAssignPalette={handleAssignPalette}
         />
 
-        {/* Modals - CORRIGÉ avec onSubmit connecté */}
-        <ManualAddModal 
-          open={manualFormOpen} 
-          onClose={() => setManualFormOpen(false)} 
+        {/* Export buttons */}
+        {!isClosed && (
+          <div className="flex gap-2">
+            <button onClick={handleExportPDF} className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg">
+              <FileText size={18} /> Export PDF
+            </button>
+            <button onClick={handleExportExcel} className="flex items-center gap-2 px-4 py-2 bg-green-600 text-white rounded-lg">
+              <FileSpreadsheet size={18} /> Export Excel
+            </button>
+            <button onClick={handlePrintPalette} className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg">
+              <Printer size={18} /> Imprimer palette
+            </button>
+          </div>
+        )}
+
+        {/* Modals */}
+        <ManualAddModal
+          open={manualFormOpen}
+          onClose={() => setManualFormOpen(false)}
           onSubmit={handleManualAddItem}
-          paletteOptions={Array.from({length: activeSession?.paletteCount || 1}, (_, i) => `PAL-${String(i+1).padStart(3,'0')}`).concat(ALL_PALETTES)}
+          paletteOptions={Array.from({ length: activeSession?.paletteCount || 1 }, (_, i) => `PAL-${String(i + 1).padStart(3, '0')}`).concat(ALL_PALETTES)}
           defaultPalette={currentPalette}
         />
-        <HistoryModal 
-          open={historyOpen} 
-          onClose={() => setHistoryOpen(false)} 
-          onMenuReturn={handleMenuReturn} 
-          items={scannedItems} 
+        <HistoryModal
+          open={historyOpen}
+          onClose={() => setHistoryOpen(false)}
+          onMenuReturn={handleMenuReturn}
+          items={scannedItems}
           onDelete={handleDeleteScan}
         />
+
+        {/* Sync Modal */}
+        {showSyncModal && (
+          <QuickSyncModal
+            serverUrl={sync.serverUrl}
+            syncEnabled={sync.syncEnabled}
+            syncConnected={sync.syncConnected}
+            onSave={(u, e) => { sync.setServerUrl(u); sync.toggleSync(e); setShowSyncModal(false); }}
+            onClose={() => setShowSyncModal(false)}
+          />
+        )}
+        {/* Settings Window */}
+        {showSettings && (
+          <SettingsWindow
+            serverUrl={sync.serverUrl}
+            syncEnabled={sync.syncEnabled}
+            syncConnected={sync.syncConnected}
+            onSaveServer={sync.setServerUrl}
+            onToggleSync={sync.toggleSync}
+            onPullNow={sync.pullNow}
+            onClose={() => setShowSettings(false)}
+          />
+        )}
       </main>
 
-      {/* Modals */}
-      {showSyncModal && (
-        <QuickSyncModal 
-          serverUrl={sync.serverUrl} 
-          syncEnabled={sync.syncEnabled} 
-          syncConnected={sync.syncConnected} 
-          onSave={(u,e)=>{sync.setServerUrl(u);sync.toggleSync(e);setShowSyncModal(false);}} 
-          onClose={() => setShowSyncModal(false)} 
-        />
-      )}
-      {showSettings && (
-        <SettingsWindow 
-          serverUrl={sync.serverUrl} 
-          syncEnabled={sync.syncEnabled} 
-          syncConnected={sync.syncConnected} 
-          onSaveServer={sync.setServerUrl} 
-          onToggleSync={sync.toggleSync} 
-          onPullNow={sync.pullNow} 
-          onClose={() => setShowSettings(false)} 
-        />
-      )}
+      {/* Modaux entités */}
+      {showArticles && <ArticleWindow onClose={() => setShowArticles(false)} />}
+      {showClients && <ClientWindow onClose={() => setShowClients(false)} />}
+      {showExpediteurs && <ExpediteurWindow onClose={() => setShowExpediteurs(false)} />}
     </div>
   );
 };
@@ -777,5 +802,7 @@ const useIsMobile = () => {
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
-  return isMobile;
+   return isMobile;
 };
+
+export default SessionDetailPage;

@@ -7,7 +7,7 @@ import {
   changePassword,
   User,
 } from '../services/auth';
-import { pullState, checkServerHealth } from '../services/sync';
+import { pullState, checkServerHealth, normalizeServerUrl } from '../services/sync';
 import { getCompanyName, setCompanyName } from '../services/settings';
 
 interface Props {
@@ -65,7 +65,7 @@ export function SettingsWindow({
       return;
     }
     setTestState({ status: 'testing' });
-    const r = await checkServerHealth(draftUrl.trim());
+    const r = await checkServerHealth(normalizeServerUrl(draftUrl.trim()));
     if (r.ok) {
       setTestState({ status: 'ok', latencyMs: r.latencyMs, db: r.db });
     } else {

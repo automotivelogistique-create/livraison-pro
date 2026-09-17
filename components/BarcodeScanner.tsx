@@ -1,6 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { Scan, Plus, Camera, X, History } from 'lucide-react';
-import { BarcodeScanner as MLKitBarcodeScanner } from '@capacitor-mlkit/barcode-scanning';
 
 interface BarcodeScannerProps {
   onScan: (barcode: string) => void;
@@ -11,11 +10,7 @@ interface BarcodeScannerProps {
 
 export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({ onScan, disabled, onManualAddClick, onShowHistory }) => {
   const [inputVal, setInputVal] = useState('');
-  const [cameraOpen, setCameraOpen] = useState(false);
-  const [cameraError, setCameraError] = useState<string | null>(null);
-  const [isSupported, setIsSupported] = useState<boolean | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const listenerRef = useRef<{ remove: () => void } | null>(null);
 
   const playSuccessFeedback = useCallback(() => {
     try {
@@ -52,85 +47,30 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({ onScan, disabled
   };
 
   const handleSubmit = (e: React.FormEvent) => {
-      e.preventDefault();
-      if (inputVal.trim()) {
-        triggerScan(inputVal.trim());
-        setInputVal('');
-      } else {
-        alert('Veuillez scanner ou saisir un code barre avant de valider.');
-      }
-    };
+    e.preventDefault();
+    if (inputVal.trim()) {
+      triggerScan(inputVal.trim());
+      setInputVal('');
+    } else {
+      alert('Veuillez saisir un code barre avant de valider.');
+    }
+  };
 
-    useEffect(() => {
-      if (!disabled && inputRef.current) {
-        inputRef.current.focus();
-      }
-    }, [disabled, inputVal]);
+  useEffect(() => {
+    if (!disabled && inputRef.current) {
+      inputRef.current.focus();
+    }
+  }, [disabled, inputVal]);
 
-    useEffect(() => {
-      const checkSupport = async () => {
-        try {
-          const { supported } = await MLKitBarcodeScanner.isSupported();
-          setIsSupported(supported);
-        } catch {
-          setIsSupported(false);
-        }
-      };
-      checkSupport();
-    }, []);
+  const handleCardClick = () => {
+    if (!disabled && inputRef.current) {
+      inputRef.current.focus();
+    }
+  };
 
-    const handleCardClick = () => {
-      if (!disabled && inputRef.current) {
-        inputRef.current.focus();
-      }
-    };
-
-    const openCamera = async () => {
-      if (disabled) return;
-      // isSupported peut être null au début -> on ne bloque pas tant que le check n'est pas fini
-      if (isSupported === false) {
-        setCameraError('Scanner non supporté sur cet appareil');
-        return;
-      }
-      setCameraError(null);
-      try {
-        const { camera } = await MLKitBarcodeScanner.requestPermissions();
-        if (camera !== 'granted') {
-          setCameraError('Permission caméra refusée');
-          return;
-        }
-        setCameraOpen(true);
-        const listener = await MLKitBarcodeScanner.addListener('barcodesScanned', (result) => {
-          const codes = result?.barcodes;
-          if (!codes || codes.length === 0) return;
-          const code = codes[0].rawValue?.trim();
-          if (code) triggerScan(code);
-        });
-        listenerRef.current = listener;
-        await MLKitBarcodeScanner.startScan();
-      } catch (e: any) {
-        setCameraError(e?.message || 'Impossible d\'ouvrir le scanner');
-      }
-    };
-
-    const closeCamera = async () => {
-      if (listenerRef.current) {
-        listenerRef.current.remove();
-        listenerRef.current = null;
-      }
-      try {
-        await MLKitBarcodeScanner.stopScan();
-      } catch {
-        /* ignore */
-      }
-      setCameraOpen(false);
-    };
-
-    useEffect(() => {
-      return () => {
-        closeCamera();
-      };
-    }, []);
+  // Bouton caméra DÉSACTIVÉ - Mode douchette seul
+  // const openCamera = async () => { ... }
+  // const closeCamera = async () => { ... }
 
     return (
       <div
@@ -154,17 +94,17 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({ onScan, disabled
               autoCapitalize="off"
               spellCheck={false}
               className="block w-full pl-12 pr-4 py-3 md:py-4 bg-slate-50 border-2 border-indigo-300 rounded-xl text-lg font-medium tracking-wide focus:ring-4 focus:ring-indigo-200 focus:border-indigo-600 focus:bg-white transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              placeholder={disabled ? "Veuillez sélectionner une palette..." : "Douchette: scannez ici (CodeCable;Quantité;NuméroOrdre) ou saisissez manuellement..."}
+              placeholder={disabled ? "Veuillez sélectionner une palette..." : "Douchette: saisissez ici (CodeCable;Quantité;NuméroOrdre) ou scannez manuellement..."}
               inputMode="text"
             />
           </div>
           <div className="flex items-stretch gap-2">
+            {/* Bouton caméra DÉSACTIVÉ */}
             <button
               type="button"
-              onClick={openCamera}
-              disabled={disabled}
-              className="flex-1 flex items-center justify-center py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl focus:outline-none focus:ring-4 focus:ring-emerald-200 disabled:opacity-50 disabled:cursor-not-allowed transition-all min-h-[48px]"
-              title="Ouvrir la caméra pour scanner"
+              disabled
+              className="flex-1 flex items-center justify-center py-2.5 bg-gray-300 text-gray-500 rounded-xl cursor-not-allowed opacity-50"
+              title="Caméra désactivée - Mode douchette seul"
             >
               <Camera size={22} />
             </button>

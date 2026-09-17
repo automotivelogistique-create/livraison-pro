@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Save, Server, Smartphone, UserPlus, Lock, Trash2, Key, Shield, User, Users, Edit2, Eye } from 'lucide-react';
 import { useAuth } from '../services/AuthContext';
+import { normalizeServerUrl } from '../services/sync';
 import { useSync } from '../services/SyncContext';
 import { can, Permission, ROLE_PERMISSIONS } from '../services/permissions';
 import { getUsers, addUser, deleteUser, changePassword, updateUserRole } from '../services/auth';
@@ -25,7 +26,7 @@ export const SettingsPage: React.FC = () => {
   const [editRoleId, setEditRoleId] = useState<string | null>(null);
 
   const handleTest = async (testUrl?: string) => {
-    const target = testUrl || serverDraft;
+    const target = normalizeServerUrl((testUrl || serverDraft).trim());
     if (!target) { setTestResult({ status: 'fail', error: 'Veuillez saisir une adresse IP' }); return; }
     setTesting(true);
     setTestResult({ status: 'idle' });
@@ -70,7 +71,7 @@ const handleAddUser = async () => {
       alert('Impossible de supprimer ce compte (dernier administrateur ou compte courant)');
       return;
     }
-    if (confirm('Êtes-vous sûr de vouloir supprimer cet utilisateur ?')) {
+    if (confirm('�`tes-vous sûr de vouloir supprimer cet utilisateur ?')) {
       const res = await deleteUser(id);
       if (res.ok) {
         setShowUsers(false);
@@ -176,9 +177,9 @@ const handleAddUser = async () => {
           {testResult.status !== 'idle' && (
             <div className={`mt-3 p-3 rounded-lg text-sm ${testResult.status === 'ok' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-red-50 text-red-700 border border-red-200'}`}>
               {testResult.status === 'ok' ? (
-                <>✅ Connexion OK — {testResult.latencyMs} ms — DB: {testResult.db || 'inconnue'}</>
+                <>�S& Connexion OK � {testResult.latencyMs} ms � DB: {testResult.db || 'inconnue'}</>
               ) : (
-                <>❌ Échec — {testResult.error}</>
+                <>�R �0chec � {testResult.error}</>
               )}
             </div>
           )}
@@ -223,14 +224,14 @@ const handleAddUser = async () => {
                           {ROLE_PERMISSIONS.user.includes(perm) ? (
                             <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-emerald-100 text-emerald-600" title="Autorisé"><Eye size={14} /></span>
                           ) : (
-                            <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-slate-100 text-slate-400" title="Non autorisé">✕</span>
+                            <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-slate-100 text-slate-400" title="Non autorisé">�S"</span>
                           )}
                         </td>
                         <td className="px-3 py-2 text-center">
                           {ROLE_PERMISSIONS.admin.includes(perm) ? (
                             <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-emerald-100 text-emerald-600" title="Autorisé"><Eye size={14} /></span>
                           ) : (
-                            <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-slate-100 text-slate-400" title="Non autorisé">✕</span>
+                            <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-slate-100 text-slate-400" title="Non autorisé">�S"</span>
                           )}
                         </td>
                       </tr>
@@ -340,3 +341,5 @@ const handleAddUser = async () => {
     </div>
   );
 };
+
+export default SettingsPage;
