@@ -98,31 +98,31 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({ onScan, disabled
               inputMode="text"
             />
           </div>
-          <div className="flex items-stretch gap-2">
+           <div className="flex items-stretch gap-2">
             {/* Bouton caméra DÉSACTIVÉ */}
             <button
               type="button"
               disabled
-              className="flex-1 flex items-center justify-center py-2.5 bg-gray-300 text-gray-500 rounded-xl cursor-not-allowed opacity-50"
+              className="flex-1 flex items-center justify-center min-w-[48px] py-2.5 bg-gray-300 text-gray-500 rounded-xl cursor-not-allowed opacity-50"
               title="Caméra désactivée - Mode douchette seul"
             >
-              <Camera size={22} />
+              <Camera size={20} />
             </button>
             <button
               type="button"
               onClick={onManualAddClick}
-              className="flex-1 flex items-center justify-center py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl focus:outline-none focus:ring-4 focus:ring-indigo-200 disabled:opacity-50 disabled:cursor-not-allowed transition-all min-h-[48px]"
+              className="flex-1 flex items-center justify-center min-w-[48px] py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl focus:outline-none focus:ring-4 focus:ring-indigo-200 disabled:opacity-50 disabled:cursor-not-allowed transition-all min-h-[48px]"
               title="Ajout manuel d'un article"
             >
-              <Plus size={22} />
+              <Plus size={20} />
             </button>
             <button
               type="button"
               onClick={onShowHistory}
-              className="flex-1 flex items-center justify-center py-2.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-xl focus:outline-none focus:ring-4 focus:ring-slate-200 transition-all min-h-[48px]"
+              className="flex-1 flex items-center justify-center min-w-[48px] py-2.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-xl focus:outline-none focus:ring-4 focus:ring-slate-200 transition-all min-h-[48px]"
               title="Afficher l'historique des scans"
             >
-              <History size={22} />
+              <History size={20} />
             </button>
           </div>
         </form>

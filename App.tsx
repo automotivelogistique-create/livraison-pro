@@ -1,17 +1,17 @@
-﻿import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
-import { ArrowLeft, Printer, FileText, FileSpreadsheet, Menu, ChevronDown, LogOut, List, ScanLine, History } from 'lucide-react';
+import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
+import { ArrowLeft, Printer, FileText, FileSpreadsheet, Menu, ChevronDown, LogOut, List, ScanLine, History, MoreVertical, Settings, RefreshCw } from 'lucide-react';
 import { Printer as CapPrinter } from '@capgo/capacitor-printer';
 import { Haptics, ImpactStyle } from '@capacitor/haptics';
 import { jsPDF } from 'jspdf';
 import * as XLSX from 'xlsx';
 
-// Une Ã©tiquette peut Ãªtre scannÃ©e plusieurs fois d'affilÃ©e avec des donnÃ©es identiques :
-// chaque scan doit produire un colis distinct. Le compteur garantit des IDs uniques mÃªme
-// pour des scans dans la mÃªme milliseconde (aucun doublon fusionnÃ© par identifiant).
+// Une étiquette peut être scannée plusieurs fois d'affilée avec des données identiques :
+// chaque scan doit produire un colis distinct. Le compteur garantit des IDs uniques même
+// pour des scans dans la même milliseconde (aucun doublon fusionné par identifiant).
 let scanIdCounter = 0;
 const nextScanId = (): string => `${Date.now()}-${(scanIdCounter++).toString(36)}`;
 
-// Feedback haptique + sonore sur scan autorisÃ© et stockÃ©
+// Feedback haptique + sonore sur scan autorisé et stocké
 const triggerScanFeedback = async () => {
   try {
     // Vibration (haptics)
@@ -110,7 +110,7 @@ const saveActiveSessionId = (id: string | null) => {
 
 const isNativeApp = (): boolean => !!(window as any).Capacitor?.isNativePlatform?.();
 
-// DÃ©tection mobile : Capacitor (APK) ou Ã©cran < 768px
+// Détection mobile : Capacitor (APK) ou écran < 768px
 const useIsMobile = () => {
   const [isMobile, setIsMobile] = useState<boolean>(() => isNativeApp() || (typeof window !== 'undefined' && window.innerWidth < 768));
   useEffect(() => {
@@ -121,12 +121,12 @@ const useIsMobile = () => {
   return isMobile;
 };
 
-// Fusion dÃ©terministe de deux Ã©tats de session (local d'abord, distant ensuite) :
-//  - scannedItems : union par id (ordre local conservÃ©, Ã©lÃ©ments distants ajoutÃ©s Ã  la fin)
+// Fusion déterministe de deux états de session (local d'abord, distant ensuite) :
+//  - scannedItems : union par id (ordre local conservé, éléments distants ajoutés à la fin)
 //  - invoiceItems : union par id
-//  - colis        : fusion par clÃ© (local prioritaire par clÃ©)
-//  - _pruneScanIds / _pruneInvoiceIds : suppressions propagÃ©es par le serveur ;
-//    un Ã©lÃ©ment supprimÃ© ailleurs ne rÃ©apparaÃ®t pas chez les autres clients.
+//  - colis        : fusion par clé (local prioritaire par clé)
+//  - _pruneScanIds / _pruneInvoiceIds : suppressions propagées par le serveur ;
+//    un élément supprimé ailleurs ne réapparaît pas chez les autres clients.
 const mergeSessionData = (
   local: { invoiceItems: InvoiceItem[]; scannedItems: ScannedItem[]; colis?: Record<string, ColisGroupLine[]> },
   remote: { invoiceItems?: InvoiceItem[]; scannedItems?: ScannedItem[]; colis?: Record<string, ColisGroupLine[]>; _pruneScanIds?: string[]; _pruneInvoiceIds?: string[] }
@@ -154,7 +154,7 @@ const mergeSessionData = (
   };
 };
 
-// Fusion d'une liste d'entitÃ©s par id (locale d'abord, distante ensuite)
+// Fusion d'une liste d'entités par id (locale d'abord, distante ensuite)
 const mergeById = <T extends { id: string }>(local: T[], remote?: T[]): T[] => {
   if (!remote || remote.length === 0) return local;
   const map = new Map<string, T>();
@@ -198,18 +198,19 @@ function App() {
     }
   });
 
-  // -- AUTH: Ã©cran login au dÃ©marrage --
+  // -- AUTH: écran login au démarrage --
   const [currentUser, setCurrentUserState] = useState<any>(() => {
     ensureDefaultAdmin();
     return getCurrentUser();
   });
 const [showSettings, setShowSettings] = useState<boolean>(false);
   const [showAdminMenu, setShowAdminMenu] = useState<boolean>(false);
+  const [showActionMenu, setShowActionMenu] = useState<boolean>(false);
   const adminMenuRef = useRef<HTMLDivElement>(null);
   const [showSyncModal, setShowSyncModal] = useState<boolean>(false);
   const [newSessionSignal, setNewSessionSignal] = useState<number>(0);
 
-  // Fermer le menu admin au clic Ã  l'extÃ©rieur
+  // Fermer le menu admin au clic à l'extérieur
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       if (adminMenuRef.current && !adminMenuRef.current.contains(e.target as Node)) {
@@ -229,7 +230,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
   const [syncConnected, setSyncConnected] = useState<boolean>(false);
   const [lastSyncAt, setLastSyncAt] = useState<number | null>(null);
 
-  // AutodÃ©tection de l'IP du serveur au premier lancement si aucune IP n'est configurÃ©e
+  // Autodétection de l'IP du serveur au premier lancement si aucune IP n'est configurée
   useEffect(() => {
     if (!serverUrl) {
       autoDetectServerUrl().then((detected) => {
@@ -240,7 +241,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
       });
     }
   }, []);
-  // Identifiant unique de ce client (anti-Ã©cho SSE + suivi cÃ´tÃ© serveur)
+  // Identifiant unique de ce client (anti-écho SSE + suivi côté serveur)
   const clientIdRef = useRef<string | null>(null);
 
   // Initialize clientIdRef on mount
@@ -259,12 +260,12 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     }
   }, []);
 
-  // Marqueur Â« l'utilisateur vient de modifier la session active Â» â†’ push temps rÃ©el
+  // Marqueur « l'utilisateur vient de modifier la session active » — push temps réel
   const viewDirtyRef = useRef(false);
   const activeSessionIdRef = useRef<string | null>(null);
   const mirrorPendingRef = useRef(false);
 
-  // Applique l'URL saisie (bouton "Enregistrer") -> ne redÃ©clenche SSE qu'ici
+  // Applique l'URL saisie (bouton "Enregistrer") -> ne redéclenche SSE qu'ici
   const applyServerUrl = (url: string) => {
     const normalized = normalizeServerUrl(url.trim());
     setServerUrl(normalized);
@@ -272,7 +273,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     setServerDraft(normalized);
   };
 
-  // Active/dÃ©sactive la synchro
+  // Active/désactive la synchro
   const toggleSync = (on: boolean) => {
     setSyncEnabled(on);
     setSyncEnabledState(on);
@@ -293,7 +294,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     setCurrentUserState(null);
   };
 
-  // Fusionne un Ã©tat distant dans l'Ã©tat local (jamais de perte locale)
+  // Fusionne un état distant dans l'état local (jamais de perte locale)
   const applyRemoteState = useCallback((remote: SyncState) => {
     if (!remote) return;
     setSessions(prev => {
@@ -322,7 +323,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     setExpediteurs(prev => mergeById(prev, remote.expediteurs));
   }, []);
 
-  // Pull initial au montage si synchro activÃ©e (puis renvoi des push en attente)
+  // Pull initial au montage si synchro activée (puis renvoi des push en attente)
   useEffect(() => {
     if (!syncEnabled || !serverUrl) return;
     setPushContext(serverUrl, clientIdRef.current);
@@ -345,7 +346,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
   }, []);
 
 
-  // SSE temps rÃ©el
+  // SSE temps réel
   useEffect(() => {
     if (!syncEnabled || !serverUrl) {
       setSyncConnected(false);
@@ -355,7 +356,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
       serverUrl,
       (data) => {
         const { type, payload } = data;
-        // Mettre Ã  jour le timestamp de derniÃ¨re synchro Ã  chaque Ã©vÃ©nement reÃ§u
+        // Mettre à jour le timestamp de dernière synchro à chaque événement reçu
         if (type === 'session' || type === 'session-deleted' || type === 'article' || type === 'client' || type === 'expediteur' || type === 'article-deleted' || type === 'client-deleted' || type === 'expediteur-deleted' || type === 'full') {
           setLastSyncAt(Date.now());
         }
@@ -378,7 +379,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
             };
             const next = prev.map((s) => (s.id === payload.id ? merged : s));
             saveSessions(next);
-            // L'Ã©cran de la session ouverte se rafraÃ®chit en temps rÃ©el
+            // L'écran de la session ouverte se rafraîchit en temps réel
             if (activeSessionIdRef.current === payload.id) {
               mirrorPendingRef.current = true;
             }
@@ -415,15 +416,15 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
         clientId: clientIdRef.current,
         onStatus: (connected) => setSyncConnected(connected),
         onReconnect: () => {
-          // Au rÃ©tablissement de la connexion : renvoyer les donnÃ©es en attente
-          // puis re-pull pour rÃ©concilier l'Ã©tat.
+          // Au rétablissement de la connexion : renvoyer les données en attente
+          // puis re-pull pour réconcilier l'état.
           flushNow().then(async () => {
             const remote = await pullState(serverUrl);
             if (remote) applyRemoteState(remote);
           });
         },
         onResume: () => {
-          // Reprise depuis foreground (Capacitor) : flush + re-pull immÃ©diat
+          // Reprise depuis foreground (Capacitor) : flush + re-pull immédiat
           flushNow().then(async () => {
             const remote = await pullState(serverUrl);
             if (remote) applyRemoteState(remote);
@@ -434,7 +435,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     return unsub;
   }, [syncEnabled, serverUrl, applyRemoteState]);
 
-  // Miroir : copie les donnÃ©es distantes fusionnÃ©es dans l'Ã©cran de session actif
+  // Miroir : copie les données distantes fusionnées dans l'écran de session actif
   useEffect(() => {
     if (!mirrorPendingRef.current) return;
     mirrorPendingRef.current = false;
@@ -445,8 +446,8 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     setColisMap(s.colis || {});
   }, [sessions, activeSessionId]);
 
-  // Push temps rÃ©el : toute modification de la session active (scan, Ã©dition,
-  // colisageâ€¦) est persistÃ©e localement ET poussÃ©e immÃ©diatement au serveur.
+  // Push temps réel : toute modification de la session active (scan, édition,
+  // colisage⬦) est persistée localement ET poussée immédiatement au serveur.
   useEffect(() => {
     if (!syncEnabled || !serverUrl || !activeSessionId) return;
     if (!viewDirtyRef.current) return;
@@ -460,7 +461,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     enqueuePush('session', updated, serverUrl, clientIdRef.current);
   }, [syncEnabled, serverUrl, activeSessionId, invoiceItems, scannedItems, colisMap, sessions]);
 
-  // Push vers le serveur via la file sÃ©quentielle (aucune perte mÃªme en rafale)
+  // Push vers le serveur via la file séquentielle (aucune perte même en rafale)
   const schedulePush = useCallback(
     (type: 'session' | 'article' | 'client' | 'expediteur' | 'session-deleted' | 'article-deleted' | 'client-deleted' | 'expediteur-deleted', payload: any) => {
       if (!syncEnabled || !serverUrl) return;
@@ -489,7 +490,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     }
   }, [activeSessionId, sessions]);
 
-  // Ref miroir de l'id actif (accessible dans les callbacks SSE sans dÃ©pendance)
+  // Ref miroir de l'id actif (accessible dans les callbacks SSE sans dépendance)
   useEffect(() => {
     activeSessionIdRef.current = activeSessionId;
     if (!activeSessionId) viewDirtyRef.current = false;
@@ -592,8 +593,8 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
   const isClosed = !!activeSession?.closed;
 
   // -- LOGIC: Reconciliation --
-  // La quantitÃ© effective d'une ligne est la quantitÃ© scannÃ©e, sauf si les colis
-  // ont Ã©tÃ© modifiÃ©s manuellement (nb colis Ã— qtÃ©/colis) : c'est alors la quantitÃ©
+  // La quantité effective d'une ligne est la quantité scannée, sauf si les colis
+  // ont été modifiés manuellement (nb colis — qté/colis) : c'est alors la quantité
   // des colis qui fait foi, ce qui peut faire changer le statut (MATCH/PARTIAL/...).
   const reconciliationData = useMemo(() => {
     const qtyByKey = new Map<string, number>();
@@ -651,15 +652,15 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
   const missingCount = useMemo(() => reconciliationData.filter(r => r.status === 'MISSING').length, [reconciliationData]);
   const distinctPalettes = useMemo(() => new Set(scannedItems.map(i => i.paletteId)).size, [scannedItems]);
 
-  // -- LOGIC: Palettes dÃ©finies pour la session (PAL-001 â€¦ PAL-0NN) --
-  // Le nombre de palettes est fixÃ© Ã  la crÃ©ation/modification de la session :
+  // -- LOGIC: Palettes définies pour la session (PAL-001 ⬦ PAL-0NN) --
+  // Le nombre de palettes est fixé à la création/modification de la session :
   // impossible d'en utiliser plus que ce nombre.
   const paletteList = useMemo(() => {
     const count = activeSession?.paletteCount || Math.max(1, distinctPalettes);
     return Array.from({ length: count }, (_, i) => `PAL-${String(i + 1).padStart(3, '0')}`);
   }, [activeSession?.paletteCount, distinctPalettes]);
 
-  // Colis (Ã©tiquettes) regroupÃ©s par ligne (code cÃ¢ble + nÂ° ordre)
+  // Colis (étiquettes) regroupés par ligne (code câble + n° ordre)
   const colisByRow = useMemo(() => {
     const result: Record<string, ColisGroupLine[]> = {};
     computeColisGroups(scannedItems).forEach(g => {
@@ -670,16 +671,16 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     return result;
   }, [scannedItems]);
 
-  // -- LOGIC: Colis de la palette Ã  imprimer (scannÃ©s + modifications manuelles synchronisÃ©es) --
-  // Une LIGNE PAR COLIS : chaque Ã©tiquette scannÃ©e (mÃªme code/quantitÃ©/ordre identiques sur
-  // la mÃªme palette) et chaque colis saisi manuellement apparaÃ®t individuellement.
-  // Tous les types de codes sont conservÃ©s tels quels (aucune conversion) :
-  //  - codes prÃ©sents dans le catalogue articles : dÃ©signation + poids
-  //  - codes non rÃ©fÃ©rencÃ©s (article non Ã©tiquetÃ© / code d'un autre type) : affichÃ©s quand mÃªme, poids 'â€”'
-  // Les lignes de colisage manuelles sont prises en compte dans tous les Ã©tats :
-  //  - sans palette : appliquÃ©es Ã  toutes les palettes (anciennes saisies)
-  //  - avec palette : appliquÃ©es uniquement Ã  la palette imprimÃ©e
-  //  - ajoutÃ©es pour un code/ordre sans Ã©tiquette scannÃ©e dans la palette : ajoutÃ©es quand mÃªme
+  // -- LOGIC: Colis de la palette à imprimer (scannés + modifications manuelles synchronisées) --
+  // Une LIGNE PAR COLIS : chaque étiquette scannée (même code/quantité/ordre identiques sur
+  // la même palette) et chaque colis saisi manuellement apparaît individuellement.
+  // Tous les types de codes sont conservés tels quels (aucune conversion) :
+  //  - codes présents dans le catalogue articles : désignation + poids
+  //  - codes non référencés (article non étiqueté / code d'un autre type) : affichés quand même, poids 'à'
+  // Les lignes de colisage manuelles sont prises en compte dans tous les états :
+  //  - sans palette : appliquées à toutes les palettes (anciennes saisies)
+  //  - avec palette : appliquées uniquement à la palette imprimée
+  //  - ajoutées pour un code/ordre sans étiquette scannée dans la palette : ajoutées quand même
   const colisDetailForPalette = useCallback((paletteId: string): { cableCode: string; orderNumber: string; qty: number }[] => {
     const base = scannedItems.filter(s => s.paletteId === paletteId);
     const manualByKey = new Map<string, ColisGroupLine[]>();
@@ -688,13 +689,13 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
       if (applicable.length > 0) manualByKey.set(key, applicable);
     });
     const rows: { cableCode: string; orderNumber: string; qty: number }[] = [];
-    // 1) Ã‰tiquettes scannÃ©es non remplacÃ©es par une ligne manuelle : une ligne par colis
+    // 1) étiquettes scannées non remplacées par une ligne manuelle : une ligne par colis
     base.forEach(s => {
       const key = `${s.cableCode}-${s.orderNumber}`;
       if (manualByKey.has(key)) return;
       rows.push({ cableCode: s.cableCode, orderNumber: s.orderNumber, qty: s.quantity });
     });
-    // 2) Lignes manuelles (remplacÃ©es ou ajoutÃ©es) : une ligne par colis dÃ©clarÃ©
+    // 2) Lignes manuelles (remplacées ou ajoutées) : une ligne par colis déclaré
     manualByKey.forEach((lines, key) => {
       const idx = key.indexOf('-');
       if (idx <= 0) return;
@@ -710,13 +711,13 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
   }, [scannedItems, colisMap]);
 
   // -- HANDLERS --
-  // Ã‰tat pour la logique d'Ã©tiquettes similaires
+  // état pour la logique d'étiquettes similaires
   const [similarScanState, setSimilarScanState] = useState<{
     active: boolean;
     cableCode: string;
     orderNumber: string;
     quantity: number;
-    confirmed: boolean; // true = utilisateur a confirmÃ© "oui, ajouter similaire"
+    confirmed: boolean; // true = utilisateur a confirmé "oui, ajouter similaire"
     lastScanTime: number;
   }>({
     active: false,
@@ -727,15 +728,15 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     lastScanTime: 0,
   });
 
-  // Debounce 3 secondes PAR Ã‰TIQUETTE (mÃªme cableCode + orderNumber)
-  // Ã‰tiquette diffÃ©rente = scan immÃ©diat ; mÃªme Ã©tiquette = attendre 3s
+  // Debounce 3 secondes PAR ÉTIQUETTE (même cableCode + orderNumber)
+  // étiquette différente = scan immédiat ; même étiquette = attendre 3s
   const lastScanPerLabelRef = useRef<Map<string, number>>(new Map());
 
   const handleScan = useCallback((barcodeString: string) => {
     if (isClosed) return;
     
     // Parse early to get label key for debounce
-    // (format attendu: CodeCable;QuantitÃ©;NumÃ©roOrdre)
+    // (format attendu: CodeCable;Quantité;NuméroOrdre)
     const cleanForKey = barcodeString.replace(/[\r\n\t]+/g, '').trim();
     const partsForKey = cleanForKey.split(/;\s*/);
     let labelKey = '';
@@ -745,19 +746,19 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
       labelKey = partsForKey[0].trim() + '|';
     }
     
-    // Debounce 3 secondes PAR Ã‰TIQUETTE
+    // Debounce 3 secondes PAR ÉTIQUETTE
     const now = Date.now();
     if (labelKey) {
       const lastTime = lastScanPerLabelRef.current.get(labelKey) || 0;
       if (now - lastTime < 3000) {
-        return; // Ignore scan mÃªme Ã©tiquette < 3s
+        return; // Ignore scan même étiquette < 3s
       }
       lastScanPerLabelRef.current.set(labelKey, now);
     }
 
     // Bloquer si palette = "TOUTES" ou vide
     if (!currentPalette || currentPalette === ALL_PALETTES) {
-      alert('Veuillez sÃ©lectionner une palette avant de scanner.');
+      alert('Veuillez sélectionner une palette avant de scanner.');
       return;
     }
     viewDirtyRef.current = true;
@@ -766,7 +767,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     const lowerBarcode = barcodeString.toLowerCase();
     if (lowerBarcode.includes('msamtphone') || lowerBarcode.includes('douchiette android')) {
       // Extract parts for the special invoice model
-      // NEW FORMAT: cable;qty;order  (le Â« ; Â» est le SEUL sÃ©parateur) 
+      // NEW FORMAT: cable;qty;order  (le « ; » est le SEUL séparateur) 
       const parts = barcodeString.split(';');
       const cable = parts[0] ? parts[0].trim() : '';
       const qtyRaw = parts.length >= 2 ? parts[1].trim().replace(/[^0-9]/g, '') : '';
@@ -791,14 +792,14 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
           timestamp: new Date(now)
         };
         setScannedItems(prev => [newItem, ...prev]);
-        // Mettre Ã  jour lastScanAt sur la session active
+        // Mettre à jour lastScanAt sur la session active
         if (activeSessionId) {
           setSessions(prev => prev.map(s => 
             s.id === activeSessionId ? { ...s, lastScanAt: now } : s
           ));
         }
       }
-      // Feedback haptique + sonore (scan autorisÃ© et stockÃ©)
+      // Feedback haptique + sonore (scan autorisé et stocké)
       triggerScanFeedback();
       // Reset similar scan state on special format
       setSimilarScanState({ active: false, cableCode: '', orderNumber: '', quantity: 0, confirmed: false, lastScanTime: now });
@@ -806,14 +807,14 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     }
 
     // Normal processing
-    // NOUVEAU FORMAT: CodeCable;QuantitÃ©;NumÃ©roOrdre
-    // (quantitÃ© en 2e position, numÃ©ro d'ordre en 3e)
-    // TolÃ©rance: on nettoie le code (retours ligne, espaces, caractÃ¨res non imprimables)
+    // NOUVEAU FORMAT: CodeCable;Quantité;NuméroOrdre
+    // (quantité en 2e position, numéro d'ordre en 3e)
+    // Tolérance: on nettoie le code (retours ligne, espaces, caractères non imprimables)
     const clean = barcodeString.replace(/[\r\n\t]+/g, '').trim();
-    // SÃ©parateurs possibles: Â« ; Â» UNIQUEMENT.
-    // âš  PAS le tiret "-" ni la virgule, ni le pipe "|" : les codes cÃ¢bles rÃ©els
-    // contiennent des caractÃ¨res spÃ©ciaux (ex. "*7283_5922-1") qui doivent Ãªtre conservÃ©s
-    // intact dans le champ code. Seul Â« ; Â» sÃ©pare code, quantitÃ© et numÃ©ro d'ordre.
+    // Séparateurs possibles: « ; » UNIQUEMENT.
+    // À ne PAS le tiret "-" ni la virgule, ni le pipe "|" : les codes câbles réels
+    // contiennent des caractères spéciaux (ex. "*7283_5922-1") qui doivent être conservés
+    // intact dans le champ code. Seul « ; » sépare code, quantité et numéro d'ordre.
     const parts = clean.split(/;\s*/);
 
     // Extraire les infos du scan actuel
@@ -840,12 +841,12 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     }
 
     if (!isValidFormat) {
-      alert("Format de code barre invalide. Attendu: CodeCable;QuantitÃ©;NumÃ©roOrdre");
+      alert("Format de code barre invalide. Attendu: CodeCable;Quantité;NuméroOrdre");
       return;
     }
 
-    // LOGIQUE Ã‰TIQUETTES SIMILAIRES
-    // MÃªme Ã©tiquette = mÃªme cableCode + mÃªme orderNumber
+    // LOGIQUE ÉTIQUETTES SIMILAIRES
+    // Même étiquette = même cableCode + même orderNumber
     const isSameLabel = similarScanState.active && 
       similarScanState.cableCode === scannedCableCode && 
       similarScanState.orderNumber === scannedOrderNumber;
@@ -853,7 +854,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     const isDifferentLabel = similarScanState.active && 
       (similarScanState.cableCode !== scannedCableCode || similarScanState.orderNumber !== scannedOrderNumber);
 
-    // Si Ã©tiquette DIFFÃ‰RENTE scannÃ©e -> RÃ‰INITIALISER l'Ã©tat similaire
+    // Si étiquette DIFFÉRENTE scannée -> RÉINITIALISER l'état similaire
     if (isDifferentLabel) {
       setSimilarScanState({ 
         active: true, 
@@ -866,11 +867,11 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
       // Continue to add this different label normally
     }
 
-    // Si MÃŠME Ã©tiquette et pas encore confirmÃ© -> demander confirmation
+    // Si MÊME étiquette et pas encore confirmé -> demander confirmation
     if (isSameLabel && !similarScanState.confirmed) {
       const confirmAdd = window.confirm(
-        `Ã‰tiquette identique dÃ©tectÃ©e (${scannedCableCode}${scannedOrderNumber ? ';'+scannedOrderNumber : ''}).\n` +
-        `Voulez-vous ajouter automatiquement les Ã©tiquettes similaires suivantes ?`
+        `étiquette identique détectée (${scannedCableCode}${scannedOrderNumber ? ';'+scannedOrderNumber : ''}).\n` +
+        `Voulez-vous ajouter automatiquement les étiquettes similaires suivantes ?`
       );
       if (confirmAdd) {
         setSimilarScanState(prev => ({ ...prev, confirmed: true }));
@@ -882,12 +883,12 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
       }
     }
 
-    // Si MÃŠME Ã©tiquette et confirmÃ© -> ajouter SANS demander (mode similaire actif)
+    // Si MÊME étiquette et confirmé -> ajouter SANS demander (mode similaire actif)
     if (isSameLabel && similarScanState.confirmed) {
       // Add automatically without prompt
     }
 
-    // Si NOUVELLE Ã©tiquette (pas d'Ã©tat actif ou reset) -> dÃ©marrer nouvel Ã©tat
+    // Si NOUVELLE étiquette (pas d'état actif ou reset) -> démarrer nouvel état
     if (!similarScanState.active || isDifferentLabel) {
       setSimilarScanState({ 
         active: true, 
@@ -911,19 +912,19 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     };
     setScannedItems(prev => [newItem, ...prev]);
     
-    // Feedback haptique + sonore (scan autorisÃ© et stockÃ©)
+    // Feedback haptique + sonore (scan autorisé et stocké)
     triggerScanFeedback();
     
-    // Mettre Ã  jour lastScanAt sur la session active
+    // Mettre à jour lastScanAt sur la session active
     if (activeSessionId) {
       setSessions(prev => prev.map(s => 
         s.id === activeSessionId ? { ...s, lastScanAt: now } : s
       ));
     }
 
-    // SYNCHRONISATION TEMPS RÃ‰EL - broadcast SSE
+    // SYNCHRONISATION TEMPS RÉEL - broadcast SSE
     if (activeSessionId && syncEnabled) {
-      // DÃ©clencher une sync immÃ©diate via l'API serveur
+      // Déclencher une sync immédiate via l'API serveur
       fetch(`${serverUrl}/api/sessions/${activeSessionId}/scan`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -931,7 +932,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
           scannedItem: newItem,
           sessionId: activeSessionId 
         })
-      }).catch(() => {}); // Silent fail, SSE recevra la mise Ã  jour
+      }).catch(() => {}); // Silent fail, SSE recevra la mise à jour
     }
 
   }, [currentPalette, activeSessionId, isClosed, serverUrl, syncEnabled, similarScanState]);
@@ -950,7 +951,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
       addSessionPrunes(activeSessionId, [scanId]);
     }
     
-    // Sync serveur immÃ©diate
+    // Sync serveur immédiate
     if (activeSessionId && syncEnabled) {
       fetch(`${serverUrl}/api/sessions/${activeSessionId}/delete-scan`, {
         method: 'POST',
@@ -963,13 +964,13 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
   const handleEditRow = (row: ReconciliationStatus, newQuantity: number) => {
     if (isClosed) return;
     viewDirtyRef.current = true;
-    // Suppression des anciens scans de la ligne (remplacÃ©s par la nouvelle quantitÃ©)
+    // Suppression des anciens scans de la ligne (remplacés par la nouvelle quantité)
     const removedIds = scannedItems
       .filter((s) => s.cableCode === row.item.cableCode && s.orderNumber === row.item.orderNumber)
       .map((s) => s.id);
     if (activeSessionId) addSessionPrunes(activeSessionId, removedIds);
     
-    // Mettre Ã  jour les scans localement
+    // Mettre à jour les scans localement
     setScannedItems(prev => {
       const kept = prev.filter(s => !(s.cableCode === row.item.cableCode && s.orderNumber === row.item.orderNumber));
       if (newQuantity <= 0) return kept;
@@ -985,7 +986,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
       return [scan, ...kept];
     });
     
-    // SYNCHRONISATION TEMPS RÃ‰EL pour Ã©dition d'une ligne
+    // SYNCHRONISATION TEMPS RÉEL pour édition d'une ligne
     if (activeSessionId && syncEnabled && serverUrl && clientIdRef.current) {
       const session = sessions.find(s => s.id === activeSessionId);
       if (session) {
@@ -1032,7 +1033,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
       
       setScannedItems(prev => prev.filter(s => !(s.cableCode === row.item.cableCode && s.orderNumber === row.item.orderNumber)));
       
-      // SYNCHRONISATION TEMPS RÃ‰EL pour suppression d'une ligne hors-facture
+      // SYNCHRONISATION TEMPS RÉEL pour suppression d'une ligne hors-facture
       if (activeSessionId && syncEnabled && serverUrl && clientIdRef.current) {
         const session = sessions.find(s => s.id === activeSessionId);
         if (session) {
@@ -1048,11 +1049,11 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
         }
       }
     } else {
-      // Ligne de facture : suppression de la ligne (prune pour Ã©viter la rÃ©surrection)
+      // Ligne de facture : suppression de la ligne (prune pour éviter la résurrection)
       if (activeSessionId) addSessionPrunes(activeSessionId, [], [row.item.id]);
       setInvoiceItems(prev => prev.filter(inv => inv.id !== row.item.id));
       
-      // SYNCHRONISATION TEMPS RÃ‰EL pour suppression d'une ligne de facture
+      // SYNCHRONISATION TEMPS RÉEL pour suppression d'une ligne de facture
       if (activeSessionId && syncEnabled && serverUrl && clientIdRef.current) {
         const session = sessions.find(s => s.id === activeSessionId);
         if (session) {
@@ -1158,7 +1159,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     }
   };
 
-  // -- CRUD ENTITÃ‰S : modification / suppression (persistance locale + synchro) --
+  // -- CRUD ENTITÉS : modification / suppression (persistance locale + synchro) --
   const handleUpdateArticle = (article: Article) => {
     setArticles(prev => {
       const next = prev.map(a => (a.id === article.id ? article : a));
@@ -1213,8 +1214,8 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     schedulePush('expediteur-deleted', { id });
   };
 
-  // -- AJOUT MANUEL D'ARTICLE (crÃ©Ã© une ligne facture + un scan) --
-  // Synchronisation temps rÃ©el ajoutÃ©e pour toutes les modifications
+  // -- AJOUT MANUEL D'ARTICLE (créé une ligne facture + un scan) --
+  // Synchronisation temps réel ajoutée pour toutes les modifications
   const handleManualAddItem = useCallback((cableCode: string, quantity: number, orderNumber: string, paletteId: string) => {
     if (isClosed) return;
     viewDirtyRef.current = true;
@@ -1234,7 +1235,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     };
     setScannedItems(prev => [newScannedItem, ...prev]);
     
-    // SYNCHRONISATION TEMPS RÃ‰EL pour ajout manuel
+    // SYNCHRONISATION TEMPS RÉEL pour ajout manuel
     if (activeSessionId && syncEnabled && serverUrl && clientIdRef.current) {
       const session = sessions.find(s => s.id === activeSessionId);
       if (session) {
@@ -1247,7 +1248,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
         // Push local vers le serveur
         enqueuePush('session', updatedSession, serverUrl, clientIdRef.current);
         
-        // SSE push direct pour sync immÃ©diate
+        // SSE push direct pour sync immédiate
         fetch(`${serverUrl}/api/sessions/${activeSessionId}/scan`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1257,7 +1258,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
             manualAdd: true,
             invoiceItem: { id: invId, cableCode, orderNumber, expectedQuantity: quantity }
           })
-        }).catch(() => {}); // Silent fail, SSE recevra la mise Ã  jour
+        }).catch(() => {}); // Silent fail, SSE recevra la mise à jour
       }
     }
   }, [isClosed, currentPalette, activeSessionId, syncEnabled, serverUrl, clientIdRef, sessions, enqueuePush]);
@@ -1312,7 +1313,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
 
 const handlePrintPalette = async () => {
     if (!currentPalette || currentPalette === ALL_PALETTES) {
-      alert('Saisissez d\'abord un numÃ©ro de palette (autre que Â« Tous Â»).');
+      alert('Saisissez d\'abord un numéro de palette (autre que « Tous »).');
       return;
     }
     setPrintPalette(currentPalette);
@@ -1354,7 +1355,7 @@ const handlePrintPalette = async () => {
 
   const backToList = () => {
     if (activeSessionId) {
-      // Persiste et pousse la session avant de quitter l'Ã©cran (aucun scan perdu)
+      // Persiste et pousse la session avant de quitter l'écran (aucun scan perdu)
       const cur = sessions.find((s) => s.id === activeSessionId);
       if (cur) {
         const updated = {
@@ -1376,9 +1377,9 @@ const handlePrintPalette = async () => {
     saveActiveSessionId(null);
   };
 
-  // -- NAVIGATION MOBILE (Ã©cran d'accueil + barre du bas) --
+  // -- NAVIGATION MOBILE (écran d'accueil + barre du bas) --
 
-  // Bouton Â« Retour Â» : ferme sessions/modales et revient au menu principal (HOME)
+  // Bouton « Retour » : ferme sessions/modales et revient au menu principal (HOME)
   const handleMenuReturn = useCallback(() => {
     if (view === 'SESSION') backToList();
     else {
@@ -1412,7 +1413,7 @@ const handlePrintPalette = async () => {
     setView('SCAN_LIST');
   };
 
-  // Ouvre la derniÃ¨re session avec activitÃ© de scan (depuis menu Home ou barre Scan)
+  // Ouvre la dernière session avec activité de scan (depuis menu Home ou barre Scan)
   const openScanFromMenu = () => {
     if (activeSessionId) {
       setView('SESSION');
@@ -1425,17 +1426,17 @@ const handlePrintPalette = async () => {
         setView('SESSION');
       } else {
         goSessions();
-        alert('Ouvrez une session de livraison pour scanner (aucune session avec activitÃ© de scan).');
+        alert('Ouvrez une session de livraison pour scanner (aucune session avec activité de scan).');
       }
     }
   };
 
   const handleLockSession = () => {
     if (view !== 'SESSION' || !activeSession) {
-      alert('Ouvrez d\'abord une session pour la clÃ´turer.');
+      alert('Ouvrez d\'abord une session pour la clôturer.');
       return;
     }
-    if (confirm(`ClÃ´turer la session de livraison de ${activeSession.client} ?`)) {
+    if (confirm(`Clôturer la session de livraison de ${activeSession.client} ?`)) {
       handleCloseSession(activeSession.id);
     }
   };
@@ -1472,7 +1473,7 @@ const handlePrintPalette = async () => {
               const remote = await pullState(serverUrl);
               if (remote) {
                 applyRemoteState(remote);
-                alert('DonnÃ©es tirÃ©es du serveur âœ“');
+                alert('Données tirées du serveur');
               } else {
                 alert('Impossible de joindre le serveur');
               }
@@ -1575,7 +1576,7 @@ const sessionListView = (
               const remote = await pullState(serverUrl);
               if (remote) {
                 applyRemoteState(remote);
-                alert('DonnÃ©es tirÃ©es du serveur âœ“');
+                alert('Données tirées du serveur');
               } else {
                 alert('Impossible de joindre le serveur');
               }
@@ -1655,7 +1656,7 @@ const sessionListView = (
             else if (nav === 'DASHBOARD') goHome();
             else if (nav === 'PARAMETRES') setShowSettings(true);
             else if (nav === 'INVENTORY') setShowArticles(true);
-            else if (nav === 'REPORTS') alert('Module Rapports â€” bientÃ´t disponible.');
+            else if (nav === 'REPORTS') alert('Module Rapports à bientôt disponible.');
           }}
           onNewScan={() => {
             if (activeSessionId) {
@@ -1683,7 +1684,7 @@ const sessionListView = (
     );
   }
 
-  // SCAN_LIST : liste des sessions non clÃ´turÃ©es / en cours (pour scanner)
+  // SCAN_LIST : liste des sessions non clôturées / en cours (pour scanner)
   if (view === 'SCAN_LIST') {
     const openSessions = sessions.filter(s => !s.closed);
     const scanListView = (
@@ -1743,7 +1744,7 @@ const sessionListView = (
               const remote = await pullState(serverUrl);
               if (remote) {
                 applyRemoteState(remote);
-                alert('DonnÃ©es tirÃ©es du serveur âœ“');
+                alert('Données tirées du serveur');
               } else {
                 alert('Impossible de joindre le serveur');
               }
@@ -1853,7 +1854,7 @@ const sessionListView = (
     y += 22;
     doc.setFontSize(11);
     doc.setTextColor(90, 110, 140);
-    doc.text('Rapport de rapprochement â€” Session de livraison', 40, y);
+    doc.text('Rapport de rapprochement à Session de livraison', 40, y);
     y += 28;
     doc.setFontSize(10);
     doc.setTextColor(40, 50, 70);
@@ -1864,7 +1865,7 @@ const sessionListView = (
 
     doc.setFontSize(12);
     doc.setTextColor(11, 25, 44);
-    doc.text('RÃ©sumÃ©', 40, y); y += 18;
+    doc.text('Résumé', 40, y); y += 18;
     doc.setFontSize(10);
     doc.setTextColor(40, 50, 70);
     doc.text(`Attendu : ${totalExpected}    Scanne : ${totalScanned}    Ecart : ${totalExpected - totalScanned}`, 40, y); y += 16;
@@ -1877,7 +1878,7 @@ const sessionListView = (
     doc.setTextColor(60, 70, 90);
     const anomalies = reconciliationData.filter(r => r.status !== 'MATCH');
     if (anomalies.length === 0) {
-      doc.text('Aucune anomalie â€” rapprochement conforme.', 40, y);
+      doc.text('Aucune anomalie à rapprochement conforme.', 40, y);
     } else {
       anomalies.forEach(r => {
         if (y > 770) { doc.addPage(); y = 50; }
@@ -1895,7 +1896,7 @@ const sessionListView = (
 
   const handleExportExcel = () => {
     if (!activeSession) return;
-    const header = ['Statut', 'CatÃ©gorie article', "Code cÃ¢ble", 'NÂ° Ordre', 'Palette numÃ©ro', 'Nb colis', 'ScannÃ©', 'Attendu', 'Ã‰cart'];
+    const header = ['Statut', 'Catégorie article', "Code câble", 'N° Ordre', 'Palette numéro', 'Nb colis', 'Scanné', 'Attendu', 'écart'];
     const rows = reconciliationData.map(r => {
       const article = getArticleByCode(articles, r.item.cableCode);
       const key = `${r.item.cableCode}-${r.item.orderNumber}`;
@@ -1919,7 +1920,7 @@ const sessionListView = (
           <button
             onClick={backToList}
             className="p-2 -ml-2 rounded-xl hover:bg-slate-100 text-slate-600 active:scale-95 transition-all"
-            aria-label="Retour Ã  la liste"
+            aria-label="Retour à la liste"
           >
             <ArrowLeft size={22} />
           </button>
@@ -1929,115 +1930,216 @@ const sessionListView = (
             </h1>
             <p className="text-xs text-slate-500 truncate">
               {activeSession?.date}
-              {activeSession?.invoiceNumber ? ` Â· Facture ${activeSession.invoiceNumber}` : ' Â· Sans facture'}
+              {activeSession?.invoiceNumber ? ` · Facture ${activeSession.invoiceNumber}` : ' · Sans facture'}
             </p>
           </div>
         </div>
+        {/* Status badge — always visible on all screen sizes */}
         {isClosed ? (
-          <div className="flex items-center gap-2">
-            <span className="px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap bg-emerald-100 text-emerald-700">
-              ClÃ´turÃ©e
+          <span className="px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap bg-emerald-100 text-emerald-700">
+            Clôturée
+          </span>
+        ) : (
+          statusMeta && (
+            <span className={`px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap ${statusMeta.badge}`}>
+              {statusMeta.label}
             </span>
+          )
+        )}
+
+        {/* Desktop: all secondary buttons inline (hidden on mobile) */}
+        <div className="hidden md:flex items-center gap-2">
+          {isClosed ? (
             <button
               onClick={() => handleReopenSession(activeSession!.id)}
               className="px-3 min-h-[44px] rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors flex items-center"
-              title="Rouvrir la session (dÃ©verrouille tous les champs)"
+              title="Rouvrir la session (déverrouille tous les champs)"
             >
               Rouvrir
             </button>
-          </div>
-        ) : (
-          <>
-            {statusMeta && (
-              <span className={`px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap ${statusMeta.badge}`}>
-                {statusMeta.label}
-              </span>
-            )}
+          ) : (
             <button
               onClick={() => activeSession && handleCloseSession(activeSession.id)}
               className="px-3 min-h-[44px] rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold transition-colors flex items-center"
-              title="ClÃ´turer la session (verrouille tous les champs)"
+              title="Clôturer la session (verrouille tous les champs)"
             >
-              ClÃ´turer
+              Clôturer
             </button>
-          </>
-        )}
-        {syncEnabled && lastSyncAt && (
-          <span className="text-xs text-slate-500 font-mono bg-slate-100 px-2 py-1 rounded" title="DerniÃ¨re synchronisation">
-            DerniÃ¨re synchro : {new Date(lastSyncAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-          </span>
-        )}
-        <button
-          onClick={handleExportExcel}
-          className="px-3 min-h-[44px] rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors flex items-center gap-1.5"
-          title="Exporter le rapprochement en Excel"
-        >
-          <FileSpreadsheet size={16} /> Excel
-        </button>
-        <button
-          onClick={handleExportPdf}
-          className="px-3 min-h-[44px] rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold transition-colors flex items-center gap-1.5"
-          title="Exporter le rapport de rapprochement en PDF"
-        >
-          <FileText size={16} /> PDF
-        </button>
-        {currentUser && (
-          <div className="flex items-center gap-2 pl-1 relative">
-            <span className="hidden md:inline text-xs font-semibold text-slate-600 truncate max-w-[120px]" title={currentUser.displayName}>
-              {currentUser.displayName}
+          )}
+          {syncEnabled && lastSyncAt && (
+            <span className="text-xs text-slate-500 font-mono bg-slate-100 px-2 py-1 rounded" title="Dernière synchronisation">
+              Dernière synchro : {new Date(lastSyncAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
             </span>
-            {can(currentUser, 'MANAGE_SERVER') && (
-              <>
+          )}
+          <button
+            onClick={handleExportExcel}
+            className="px-3 min-h-[44px] rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors flex items-center gap-1.5"
+            title="Exporter le rapprochement en Excel"
+          >
+            <FileSpreadsheet size={16} /> Excel
+          </button>
+          <button
+            onClick={handleExportPdf}
+            className="px-3 min-h-[44px] rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold transition-colors flex items-center gap-1.5"
+            title="Exporter le rapport de rapprochement en PDF"
+          >
+            <FileText size={16} /> PDF
+          </button>
+          {currentUser && (
+            <div className="flex items-center gap-2 pl-1 relative">
+              <span className="hidden md:inline text-xs font-semibold text-slate-600 truncate max-w-[120px]" title={currentUser.displayName}>
+                {currentUser.displayName}
+              </span>
+              {can(currentUser, 'MANAGE_SERVER') && (
+                <>
+                  <button
+                    onClick={() => setShowAdminMenu(!showAdminMenu)}
+                    className="px-3 min-h-[44px] rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition-colors flex items-center gap-1"
+                    title="Menu administrateur"
+                  >
+                    <Menu size={16} /> Menu <ChevronDown size={14} />
+                  </button>
+                  {showAdminMenu && (
+                    <div ref={adminMenuRef} className="absolute right-0 top-full mt-2 w-48 bg-white rounded-xl shadow-lg border border-slate-200 py-1 z-50 animate-fade-in">
+                      <button
+                        onClick={() => { setShowAdminMenu(false); setView('SESSION_LIST'); }}
+                        className="w-full px-4 py-3 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                      >
+                        <List size={16} /> Liste sessions
+                      </button>
+                      <button
+                        onClick={() => { setShowAdminMenu(false); setView('SCAN_LIST'); }}
+                        className="w-full px-4 py-3 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                      >
+                        <ScanLine size={16} /> Scan
+                      </button>
+                      <button
+                        onClick={() => { setShowAdminMenu(false); setHistoryOpen(true); }}
+                        className="w-full px-4 py-3 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                      >
+                        <History size={16} /> Historique
+                      </button>
+                      <hr className="my-1 border-slate-200" />
+                      <button
+                        onClick={() => { setShowAdminMenu(false); setShowSettings(true); }}
+                        className="w-full px-4 py-3 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                      >
+                        <Settings size={16} /> Paramètres
+                      </button>
+                      <button
+                        onClick={() => { setShowAdminMenu(false); handleLogout(); }}
+                        className="w-full px-4 py-3 text-left text-sm font-medium text-rose-600 hover:bg-rose-50 flex items-center gap-2"
+                      >
+                        <LogOut size={16} /> Déconnexion
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+              <button
+                onClick={handleLogout}
+                className="px-3 min-h-[44px] rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-semibold transition-colors"
+                title="Se déconnecter"
+              >
+                Quitter
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Mobile: ⋮ actions dropdown (hidden on desktop) */}
+        <div className="md:hidden relative">
+          <button
+            onClick={() => setShowActionMenu(!showActionMenu)}
+            className="p-2 -mr-2 rounded-xl hover:bg-slate-100 text-slate-600 active:scale-95 transition-all min-h-[44px] min-w-[44px] flex items-center justify-center"
+            aria-label="Plus d'actions"
+            title="Plus d'actions"
+          >
+            <MoreVertical size={22} />
+          </button>
+          {showActionMenu && (
+            <>
+              <div className="fixed inset-0 z-30" onClick={() => setShowActionMenu(false)} aria-hidden="true" />
+              <div className="absolute right-0 top-full mt-2 w-56 bg-white rounded-xl shadow-lg border border-slate-200 py-1 z-50 animate-fade-in">
+                {/* Clôturer / Rouvrir */}
+                {isClosed ? (
+                  <button
+                    onClick={() => { setShowActionMenu(false); handleReopenSession(activeSession!.id); }}
+                    className="w-full px-4 py-3 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                  >
+                    <RefreshCw size={16} /> Rouvrir session
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => { setShowActionMenu(false); activeSession && handleCloseSession(activeSession.id); }}
+                    className="w-full px-4 py-3 text-left text-sm font-medium text-amber-600 hover:bg-amber-50 flex items-center gap-2"
+                  >
+                    Clôturer session
+                  </button>
+                )}
+                {/* Sync timestamp */}
+                {syncEnabled && lastSyncAt && (
+                  <div className="px-4 py-2 text-xs text-slate-500 font-mono border-b border-slate-100">
+                    Synchro : {new Date(lastSyncAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                  </div>
+                )}
                 <button
-                  onClick={() => setShowAdminMenu(!showAdminMenu)}
-                  className="px-3 min-h-[44px] rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition-colors flex items-center gap-1"
-                  title="Menu administrateur"
+                  onClick={() => { setShowActionMenu(false); handleExportExcel(); }}
+                  className="w-full px-4 py-3 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2"
                 >
-                  <Menu size={16} /> Menu <ChevronDown size={14} />
+                  <FileSpreadsheet size={16} /> Export Excel
                 </button>
-                {showAdminMenu && (
-                  <div ref={adminMenuRef} className="absolute right-0 top-full mt-2 w-48 bg-white rounded-xl shadow-lg border border-slate-200 py-1 z-50 animate-fade-in">
+                <button
+                  onClick={() => { setShowActionMenu(false); handleExportPdf(); }}
+                  className="w-full px-4 py-3 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                >
+                  <FileText size={16} /> Export PDF
+                </button>
+                {currentUser && can(currentUser, 'MANAGE_SERVER') && (
+                  <>
+                    <hr className="my-1 border-slate-200" />
                     <button
-                      onClick={() => { setShowAdminMenu(false); setView('SESSION_LIST'); }}
+                      onClick={() => { setShowActionMenu(false); setView('SESSION_LIST'); }}
                       className="w-full px-4 py-3 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2"
                     >
                       <List size={16} /> Liste sessions
                     </button>
                     <button
-                      onClick={() => { setShowAdminMenu(false); setView('SCAN_LIST'); }}
+                      onClick={() => { setShowActionMenu(false); setView('SCAN_LIST'); }}
                       className="w-full px-4 py-3 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2"
                     >
                       <ScanLine size={16} /> Scan
                     </button>
                     <button
-                      onClick={() => { setShowAdminMenu(false); setHistoryOpen(true); }}
+                      onClick={() => { setShowActionMenu(false); setHistoryOpen(true); }}
                       className="w-full px-4 py-3 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2"
                     >
                       <History size={16} /> Historique
                     </button>
-                    <hr className="my-1 border-slate-200" />
                     <button
-                      onClick={() => { setShowAdminMenu(false); handleLogout(); }}
-                      className="w-full px-4 py-3 text-left text-sm font-medium text-rose-600 hover:bg-rose-50 flex items-center gap-2"
+                      onClick={() => { setShowActionMenu(false); setShowSettings(true); }}
+                      className="w-full px-4 py-3 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2"
                     >
-                      <LogOut size={16} /> DÃ©connexion
+                      <Settings size={16} /> Paramètres
                     </button>
-                  </div>
+                  </>
                 )}
-              </>
-            )}
-            <button
-              onClick={handleLogout}
-              className="px-3 min-h-[44px] rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-semibold transition-colors"
-              title="Se dÃ©connecter"
-            >
-              Quitter
-            </button>
-          </div>
-        )}
+                <hr className="my-1 border-slate-200" />
+                {currentUser && (
+                  <button
+                    onClick={() => { setShowActionMenu(false); handleLogout(); }}
+                    className="w-full px-4 py-3 text-left text-sm font-medium text-rose-600 hover:bg-rose-50 flex items-center gap-2"
+                  >
+                    <LogOut size={16} /> Quitter
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+        </div>
       </header>
 
-      {/* FenÃªtre ParamÃ¨tres (synchro serveur + comptes utilisateurs) */}
+      {/* Fenêtre Paramètres (synchro serveur + comptes utilisateurs) */}
       {showSettings && (
         <SettingsWindow
           serverUrl={serverUrl}
@@ -2049,7 +2151,7 @@ const sessionListView = (
             const remote = await pullState(serverUrl);
             if (remote) {
               applyRemoteState(remote);
-              alert('DonnÃ©es tirÃ©es du serveur âœ“');
+              alert('Données tirées du serveur');
             } else {
               alert('Impossible de joindre le serveur');
             }
@@ -2070,36 +2172,38 @@ const sessionListView = (
           missingCount={missingCount}
         />
 
-        {/* Palette + Scanner sur la mÃªme ligne */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
-          <div className="bg-white p-5 rounded-2xl shadow-md border border-slate-200">
-            <label className="block text-sm font-medium text-slate-700 mb-2">NumÃ©ro de Palette</label>
-            <div className="flex gap-2">
-              <select
-                value={currentPalette}
-                onChange={(e) => setCurrentPalette(e.target.value)}
-                disabled={isClosed}
-                className="flex-1 min-w-0 px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all font-bold tracking-wide disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed cursor-pointer"
-              >
-                <option value={ALL_PALETTES}>Tous</option>
-                {paletteList.map(p => (
-                  <option key={p} value={p}>{p}</option>
-                ))}
-              </select>
-              <button
-                onClick={handlePrintPalette}
-                className="flex items-center gap-2 px-4 min-h-[44px] bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-sm font-medium transition-colors whitespace-nowrap"
-                title="Imprimer les articles de la palette sÃ©lectionnÃ©e"
-              >
-                <Printer size={16} /> Imprimer
-              </button>
+        {/* Palette + Scanner — sticky on scroll */}
+        <div className="sticky top-0 z-10 bg-white/95 backdrop-blur border-b border-slate-100 pb-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
+            <div className="bg-white p-5 rounded-2xl shadow-md border border-slate-200">
+              <label className="block text-sm font-medium text-slate-700 mb-2">Numéro de Palette</label>
+              <div className="flex gap-2">
+                <select
+                  value={currentPalette}
+                  onChange={(e) => setCurrentPalette(e.target.value)}
+                  disabled={isClosed}
+                  className="flex-1 min-w-0 px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all font-bold tracking-wide disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <option value={ALL_PALETTES}>Tous</option>
+                  {paletteList.map(p => (
+                    <option key={p} value={p}>{p}</option>
+                  ))}
+                </select>
+                <button
+                  onClick={handlePrintPalette}
+                  className="flex items-center gap-2 px-4 min-h-[44px] bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-sm font-medium transition-colors whitespace-nowrap"
+                  title="Imprimer les articles de la palette sélectionnée"
+                >
+                  <Printer size={16} /> Imprimer
+                </button>
+              </div>
+              <p className="mt-2 text-xs text-slate-500">{isClosed ? 'Session clôturée - palette verrouillée.' : 'Choisissez une palette parmi celles définies pour cette session.'}</p>
             </div>
-            <p className="mt-2 text-xs text-slate-500">{isClosed ? 'Session clÃ´turÃ©e â€” palette verrouillÃ©e.' : 'Choisissez une palette parmi celles dÃ©finies pour cette session.'}</p>
+            <BarcodeScanner onScan={handleScan} disabled={!currentPalette || isClosed || !can(currentUser, 'SCAN_ARTICLES')} onManualAddClick={() => setManualFormOpen(true)} onShowHistory={() => setHistoryOpen(true)} />
           </div>
-          <BarcodeScanner onScan={handleScan} disabled={!currentPalette || isClosed || !can(currentUser, 'SCAN_ARTICLES')} onManualAddClick={() => setManualFormOpen(true)} onShowHistory={() => setHistoryOpen(true)} />
         </div>
 
-        {/* DÃ©tail du Rapprochement */}
+        {/* Détail du Rapprochement */}
         <ReconciliationTable
           data={reconciliationData}
           articles={articles}
@@ -2133,7 +2237,7 @@ const sessionListView = (
         />
       </main>
 
-      {/* Zone d'impression palette â€” format Â« Liste de colisage Â» joint */}
+      {/* Zone d'impression palette - format « Liste de colisage » joint */}
       {printPalette && (() => {
         const rows = colisDetailForPalette(printPalette);
         const totColis = rows.length;
@@ -2146,8 +2250,8 @@ const sessionListView = (
         const destinataire = clients.find(c => c.name === activeSession?.client);
         const expediteur = expediteurs.find(exp => exp.id === (activeSession?.expediteurId || selectedExpediteurId)) || expediteurs[0];
         const sender = expediteur
-          ? [expediteur.name, expediteur.address, expediteur.city, expediteur.phone ? `TEL: ${expediteur.phone}` : ''].filter(Boolean).join(' â€” ')
-          : 'â€”';
+          ? [expediteur.name, expediteur.address, expediteur.city, expediteur.phone ? `TEL: ${expediteur.phone}` : ''].filter(Boolean).join(' - ')
+          : 'N/A';
         const printPrepareBy = activeSession?.prepareBy || prepareBy;
         const today = new Date().toLocaleDateString('fr-FR');
         const th = 'border border-slate-400 px-2 py-1.5';
@@ -2164,11 +2268,11 @@ const sessionListView = (
                   <tr>
                     <td className={`${th} w-1/2 align-top`}>
                       <span className="font-bold uppercase">REFERENCE FACTURE:</span>&nbsp;
-                      <span className="font-medium">{activeSession?.invoiceNumber || 'â€”'}</span>
+                      <span className="font-medium">{activeSession?.invoiceNumber || 'à'}</span>
                       <div className="mt-2">
                         <span className="font-bold uppercase">DESTINATAIRE/DESTINATARIO</span>
                         <div className="mt-1">
-                          <p className="font-semibold">{activeSession?.client || 'â€”'}</p>
+                          <p className="font-semibold">{activeSession?.client || 'à'}</p>
                           <p>{destinataire?.address || ''}</p>
                           <p>{destinataire?.city || ''}</p>
                           {destinataire?.phone && <p>{destinataire.phone}</p>}
@@ -2177,15 +2281,15 @@ const sessionListView = (
                     </td>
                     <td className={`${th} w-1/2 align-top`}>
                       <div className="flex justify-between">
-                        <span className="font-bold uppercase">PALETTE NÂ°</span>
+                        <span className="font-bold uppercase">PALETTE N°</span>
                         <span className="font-bold">{printPalette}</span>
                       </div>
                       <div className="mt-2">
-                        <span className="font-bold uppercase">PRÃ‰PARER PAR</span>
-                        <p className="mt-0.5 font-medium">{printPrepareBy || 'â€¦'}</p>
+                        <span className="font-bold uppercase">PRÉPARER PAR</span>
+                        <p className="mt-0.5 font-medium">{printPrepareBy || '⬦'}</p>
                       </div>
                       <div className="mt-2">
-                        <span className="font-bold uppercase">EXPÃ‰DITEUR/METTENTE</span>
+                        <span className="font-bold uppercase">EXPÉDITEUR/METTENTE</span>
                         <p className="mt-0.5">{sender}</p>
                       </div>
                     </td>
@@ -2198,23 +2302,23 @@ const sessionListView = (
                   <tr className="bg-slate-100">
                     <th className={`${th} text-left`}>
                       <span className="block font-bold text-xs uppercase">Riferimento</span>
-                      <span className="block text-xs">RÃ©fÃ©rence</span>
+                      <span className="block text-xs">Référence</span>
                     </th>
                     <th className={`${th} text-center`}>
-                      <span className="block font-bold text-xs uppercase">NÂ° Collo</span>
-                      <span className="block text-xs">NÂ° Colis</span>
+                      <span className="block font-bold text-xs uppercase">N° Collo</span>
+                      <span className="block text-xs">N° Colis</span>
                     </th>
                     <th className={`${th} text-center`}>
                       <span className="block font-bold text-xs uppercase">Q.ta per collo</span>
                       <span className="block text-xs">Qte.par colis</span>
                     </th>
                     <th className={`${th} text-center`}>
-                      <span className="block font-bold text-xs uppercase">Q.tÃ  Total</span>
+                      <span className="block font-bold text-xs uppercase">Q.tà Total</span>
                       <span className="block text-xs">Qte Total</span>
                     </th>
                     <th className={`${th} text-center`}>
                       <span className="block font-bold text-xs uppercase">Numero Ordine</span>
-                      <span className="block text-xs">NÂ° commande</span>
+                      <span className="block text-xs">N° commande</span>
                     </th>
                     <th className={`${th} text-right`}>
                       <span className="block font-bold text-xs uppercase">Peso</span>
@@ -2233,14 +2337,14 @@ const sessionListView = (
                         <td className={`${th} font-mono font-semibold`}>
                           {r.cableCode}
                           <span className="block text-[10px] font-normal text-slate-500">
-                            {article ? article.designation : 'Code non rÃ©fÃ©rencÃ©'}
+                            {article ? article.designation : 'Code non référencé'}
                           </span>
                         </td>
                         <td className={`${th} text-center`}>{seq}</td>
                         <td className={`${th} text-center`}>{r.qty}</td>
                         <td className={`${th} text-center font-semibold`}>{r.qty}</td>
                         <td className={`${th} text-center`}>{r.orderNumber}</td>
-                        <td className={`${th} text-right`}>{poids === null ? 'â€”' : poids.toLocaleString('fr-FR', { minimumFractionDigits: 3 })}</td>
+                        <td className={`${th} text-right`}>{poids === null ? 'à' : poids.toLocaleString('fr-FR', { minimumFractionDigits: 3 })}</td>
                       </tr>
                     );
                   })}
@@ -2263,7 +2367,7 @@ const sessionListView = (
         );
       })()}
 
-      {/* Barre de navigation mobile en bas (Menu Principal / Session / Scan) â€” Historique DANS la session */}
+      {/* Barre de navigation mobile en bas (Menu Principal / Session / Scan) à Historique DANS la session */}
       {isMobile && (
         <BottomNavBar
           active="SESSION"

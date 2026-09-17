@@ -37,7 +37,7 @@ export const StatsCards: React.FC<StatsProps> = ({ totalExpected, totalScanned, 
         </div>
         {anomalies > 0 && (
           <div className="grid grid-cols-2 gap-3">
-            <div className="bg-white p-3 rounded-2xl shadow-sm border border-slate-200 flex items-center gap-3">
+            <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 flex items-center gap-3">
               <div className="p-2.5 rounded-xl bg-rose-100 text-rose-600">
                 <AlertTriangle size={20} />
               </div>
@@ -46,7 +46,7 @@ export const StatsCards: React.FC<StatsProps> = ({ totalExpected, totalScanned, 
                 <p className="text-2xl font-bold text-rose-600 leading-none">{partialCount}</p>
               </div>
             </div>
-            <div className="bg-white p-3 rounded-2xl shadow-sm border border-slate-200 flex items-center gap-3">
+            <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 flex items-center gap-3">
               <div className="p-2.5 rounded-xl bg-rose-100 text-rose-600">
                 <AlertTriangle size={20} />
               </div>

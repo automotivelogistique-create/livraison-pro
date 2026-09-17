@@ -564,15 +564,15 @@ export const ReconciliationTable: React.FC<Props> = ({ data, articles, colisMap,
           <div className="min-w-0 flex flex-col gap-1.5">
             <div className="flex items-center gap-2 flex-wrap">
               {renderStatusBadge(row.status)}
-              <span className="font-mono font-semibold text-slate-900">{row.item.cableCode}</span>
+              <span className="font-mono font-bold text-slate-900 text-base">{row.item.cableCode}</span>
             </div>
-            <span className="text-xs text-slate-500">N° ordre : {row.item.orderNumber}</span>
+            <span className="text-xs text-slate-600">N° ordre : {row.item.orderNumber}</span>
           </div>
           <div className="flex items-center gap-0.5 flex-shrink-0">
             {readOnly ? (
               <span className="min-h-[44px] min-w-[44px] flex items-center justify-center text-slate-200" title="Session clôturée — modification verrouillée"><Lock size={18} /></span>
             ) : (
-              <button onClick={(e) => handleDelete(e, row)} className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-rose-500 hover:bg-rose-50 transition-colors" title="Supprimer la ligne"><Trash2 size={18} /></button>
+              <span className="min-h-[44px] min-w-[44px]" />
             )}
           </div>
         </div>
@@ -587,7 +587,7 @@ export const ReconciliationTable: React.FC<Props> = ({ data, articles, colisMap,
                 <Boxes size={12} className="mr-1" /> {nbColis}
               </span>
             )}
-            {poids !== null && (
+            {poids !== null && poids > 0 && (
               <span className="text-xs text-slate-500">{poids.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} kg</span>
             )}
           </div>
