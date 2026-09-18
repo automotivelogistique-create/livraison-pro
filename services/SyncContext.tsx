@@ -1,4 +1,4 @@
-// Sync Provider - Single Source of Truth pour tout l'état global + sync temps réel
+﻿// Sync Provider - Single Source of Truth pour tout l'Ã©tat global + sync temps rÃ©el
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef, ReactNode } from 'react';
 import {
   getServerUrl,
@@ -41,13 +41,13 @@ interface SyncContextType {
   autoDetect: () => Promise<void>;
   _setApplyRemoteState: (fn: (remote: SyncState) => void) => void;
 
-  // État global partagé (Single Source of Truth)
+  // Ã‰tat global partagÃ© (Single Source of Truth)
   sessions: DeliverySession[];
   articles: Article[];
   clients: Client[];
   expediteurs: Expediteur[];
   
-  // État session active (pour SessionDetailPage)
+  // Ã‰tat session active (pour SessionDetailPage)
   activeSessionId: string | null;
   setActiveSessionId: (id: string | null) => void;
   invoiceItems: InvoiceItem[];
@@ -57,7 +57,7 @@ interface SyncContextType {
   colisMap: Record<string, ColisGroupLine[]>;
   setColisMap: React.Dispatch<React.SetStateAction<Record<string, ColisGroupLine[]>>>;
 
-  // Mutations globales (déclenchent sync auto)
+  // Mutations globales (dÃ©clenchent sync auto)
   addSession: (session: Omit<DeliverySession, 'id'> & { id?: string }) => void;
   updateSession: (id: string, data: Partial<DeliverySession>) => void;
   deleteSession: (id: string) => void;
@@ -96,13 +96,13 @@ export const SyncProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const [syncConnected, setSyncConnected] = useState<boolean>(false);
   const [lastSyncAt, setLastSyncAt] = useState<number | null>(null);
   
-  // État global partagé
+  // Ã‰tat global partagÃ©
   const [sessions, setSessions] = useState<DeliverySession[]>(() => loadSessions());
   const [articles, setArticles] = useState<Article[]>(() => loadArticles());
   const [clients, setClients] = useState<Client[]>(() => loadClients());
   const [expediteurs, setExpediteurs] = useState<Expediteur[]>(() => loadExpediteurs());
   
-  // État session active
+  // Ã‰tat session active
   const [activeSessionId, setActiveSessionId] = useState<string | null>(() => loadActiveSessionId());
   const [invoiceItems, setInvoiceItems] = useState<InvoiceItem[]>([]);
   const [scannedItems, setScannedItems] = useState<ScannedItem[]>([]);
@@ -112,6 +112,8 @@ export const SyncProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const applyRemoteStateRef = useRef<(remote: SyncState) => void>(() => {});
   const viewDirtyRef = useRef(false);
   const activeSessionIdRef = useRef<string | null>(null);
+  // Guard: prevents the mirror effect from overwriting local state during push
+  const syncingFromLocalRef = useRef(false);
 
   // Initialize clientIdRef
   useEffect(() => {
@@ -127,7 +129,7 @@ export const SyncProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }
   }, []);
 
-  // Applique l'URL saisie (et déclenche un pull immédiat si l'URL est valide)
+  // Applique l'URL saisie (et dÃ©clenche un pull immÃ©diat si l'URL est valide)
   const applyServerUrl = useCallback((url: string) => {
     const normalized = normalizeServerUrl(url.trim());
     setServerUrl(normalized);
@@ -182,7 +184,7 @@ export const SyncProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     applyRemoteStateRef.current = fn;
   }, []);
 
-  // Fusion et application état distant
+  // Fusion et application Ã©tat distant
   const applyRemoteState = useCallback((remote: SyncState) => {
     if (!remote) return;
 
@@ -276,7 +278,7 @@ export const SyncProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   applyRemoteStateRef.current = applyRemoteState;
 
-  // SSE temps réel + Pull initial + BroadcastChannel local
+  // SSE temps rÃ©el + Pull initial + BroadcastChannel local
   useEffect(() => {
     if (!syncEnabled || !serverUrl) { setSyncConnected(false); return; }
     setPushContext(serverUrl, clientIdRef.current);
@@ -311,7 +313,7 @@ export const SyncProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       applyRemoteStateRef.current({ [data.type]: data.payload } as any);
     });
 
-    // Polling périodique (3s) — filetage SSE de repli pour rattraper les suppressions manquées
+    // Polling pÃ©riodique (3s) â€” filetage SSE de repli pour rattraper les suppressions manquÃ©es
     const pollInterval = setInterval(() => {
       if (!syncEnabled || !serverUrl) return;
       pullNow();
@@ -320,14 +322,14 @@ export const SyncProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     return () => { unsubSSE(); unsubLocal(); clearInterval(pollInterval); };
   }, [syncEnabled, serverUrl]);
 
-  // Auto-détection au premier lancement
+  // Auto-dÃ©tection au premier lancement
   useEffect(() => {
     if (!serverUrl) {
       autoDetectServerUrl().then((detected) => { if (detected) { applyServerUrl(detected); toggleSync(true); } });
     }
   }, []);
 
-  // Pull garanti au démarrage de l'APK (même si sync désactivée)
+  // Pull garanti au dÃ©marrage de l'APK (mÃªme si sync dÃ©sactivÃ©e)
   useEffect(() => {
     if (serverUrl) {
       forcePullNow();
@@ -343,12 +345,13 @@ export const SyncProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }
   }, []);
 
-  // Sync push quand l'état session active change
+  // Sync push quand l'Ã©tat session active change
   useEffect(() => {
     if (!syncEnabled || !serverUrl || !activeSessionId) return;
     if (!viewDirtyRef.current) return;
     viewDirtyRef.current = false;
-    
+    syncingFromLocalRef.current = true;
+
     const session = sessions.find(s => s.id === activeSessionId);
     if (!session) return;
     const updated = { ...session, invoiceItems, scannedItems, colis: colisMap };
@@ -358,9 +361,13 @@ export const SyncProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     enqueuePush('session', updated, serverUrl, clientIdRef.current);
   }, [syncEnabled, serverUrl, activeSessionId, invoiceItems, scannedItems, colisMap, sessions]);
 
-  // Miroir : sync session active vers état local quand sessions change
+  // Miroir : sync session active vers Ã©tat local quand sessions change
   useEffect(() => {
     if (!activeSessionId) return;
+    if (syncingFromLocalRef.current) {
+      syncingFromLocalRef.current = false;
+      return;
+    }
     const s = sessions.find(x => x.id === activeSessionId);
     if (s) {
       setInvoiceItems(s.invoiceItems || []);
@@ -369,7 +376,7 @@ export const SyncProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }
   }, [sessions, activeSessionId]);
 
-  // Ref miroir de l'id actif (accessible dans applyRemoteState sans dépendance)
+  // Ref miroir de l'id actif (accessible dans applyRemoteState sans dÃ©pendance)
   useEffect(() => {
     activeSessionIdRef.current = activeSessionId;
   }, [activeSessionId]);
@@ -441,7 +448,7 @@ export const SyncProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       serverUrl, syncEnabled, syncConnected, lastSyncAt,
       setServerUrl: applyServerUrl, toggleSync, pullNow, forcePullNow, testConnection, autoDetect,
       _setApplyRemoteState: setApplyRemoteState,
-      // État global
+      // Ã‰tat global
       sessions, articles, clients, expediteurs,
       activeSessionId, setActiveSessionId: setActiveSessionIdWithPersist,
       invoiceItems, setInvoiceItems, scannedItems, setScannedItems, colisMap, setColisMap,
@@ -461,3 +468,4 @@ export const useSync = (): SyncContextType => {
   if (!context) throw new Error('useSync must be used within a SyncProvider');
   return context;
 };
+

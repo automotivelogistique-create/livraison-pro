@@ -105,7 +105,7 @@ const sessionAnalysis = (session: DeliverySession) => {
   });
   qtyByKey.forEach((qty, key) => {
     if (qty <= 0) return;
-    const idx = key.indexOf('-');
+    const idx = key.lastIndexOf('-');
     const cableCode = key.slice(0, idx);
     const orderNumber = key.slice(idx + 1);
     const known = (session.invoiceItems || []).some(i => i.cableCode === cableCode && i.orderNumber === orderNumber);

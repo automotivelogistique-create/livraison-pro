@@ -1,17 +1,17 @@
-import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
+﻿import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { ArrowLeft, Printer, FileText, FileSpreadsheet, Menu, ChevronDown, LogOut, List, ScanLine, History, MoreVertical, Settings, RefreshCw } from 'lucide-react';
 import { Printer as CapPrinter } from '@capgo/capacitor-printer';
 import { Haptics, ImpactStyle } from '@capacitor/haptics';
 import { jsPDF } from 'jspdf';
 import * as XLSX from 'xlsx';
 
-// Une étiquette peut être scannée plusieurs fois d'affilée avec des données identiques :
-// chaque scan doit produire un colis distinct. Le compteur garantit des IDs uniques même
-// pour des scans dans la même milliseconde (aucun doublon fusionné par identifiant).
+// Une Ã©tiquette peut Ãªtre scannÃ©e plusieurs fois d'affilÃ©e avec des donnÃ©es identiques :
+// chaque scan doit produire un colis distinct. Le compteur garantit des IDs uniques mÃªme
+// pour des scans dans la mÃªme milliseconde (aucun doublon fusionnÃ© par identifiant).
 let scanIdCounter = 0;
 const nextScanId = (): string => `${Date.now()}-${(scanIdCounter++).toString(36)}`;
 
-// Feedback haptique + sonore sur scan autorisé et stocké
+// Feedback haptique + sonore sur scan autorisÃ© et stockÃ©
 const triggerScanFeedback = async () => {
   try {
     // Vibration (haptics)
@@ -88,6 +88,24 @@ type View = 'HOME' | 'SESSION_LIST' | 'SCAN_LIST' | 'SESSION';
 
 const ALL_PALETTES = 'TOUTES';
 
+const PALETTE_STORAGE_KEY = 'pointagepro_palette';
+
+function loadPersistedPalette(sessionId: string | null): string {
+  if (!sessionId) return ALL_PALETTES;
+  try {
+    const raw = sessionStorage.getItem(`${PALETTE_STORAGE_KEY}_${sessionId}`);
+    if (raw && raw !== ALL_PALETTES) return raw;
+  } catch { /* ignore */ }
+  return ALL_PALETTES;
+}
+
+function savePersistedPalette(sessionId: string | null, palette: string) {
+  if (!sessionId) return;
+  try {
+    sessionStorage.setItem(`${PALETTE_STORAGE_KEY}_${sessionId}`, palette);
+  } catch { /* ignore */ }
+}
+
 const ACTIVE_SESSION_KEY = 'pointagepro_active_session_id';
 
 const loadActiveSessionId = (): string | null => {
@@ -112,7 +130,7 @@ const saveActiveSessionId = (id: string | null) => {
 
 const isNativeApp = (): boolean => !!(window as any).Capacitor?.isNativePlatform?.();
 
-// Détection mobile : Capacitor (APK) ou écran < 768px
+// DÃ©tection mobile : Capacitor (APK) ou Ã©cran < 768px
 const useIsMobile = () => {
   const [isMobile, setIsMobile] = useState<boolean>(() => isNativeApp() || (typeof window !== 'undefined' && window.innerWidth < 768));
   useEffect(() => {
@@ -123,12 +141,12 @@ const useIsMobile = () => {
   return isMobile;
 };
 
-// Fusion déterministe de deux états de session (local d'abord, distant ensuite) :
-//  - scannedItems : union par id (ordre local conservé, éléments distants ajoutés à la fin)
+// Fusion dÃ©terministe de deux Ã©tats de session (local d'abord, distant ensuite) :
+//  - scannedItems : union par id (ordre local conservÃ©, Ã©lÃ©ments distants ajoutÃ©s Ã  la fin)
 //  - invoiceItems : union par id
-//  - colis        : fusion par clé (local prioritaire par clé)
-//  - _pruneScanIds / _pruneInvoiceIds : suppressions propagées par le serveur ;
-//    un élément supprimé ailleurs ne réapparaît pas chez les autres clients.
+//  - colis        : fusion par clÃ© (local prioritaire par clÃ©)
+//  - _pruneScanIds / _pruneInvoiceIds : suppressions propagÃ©es par le serveur ;
+//    un Ã©lÃ©ment supprimÃ© ailleurs ne rÃ©apparaÃ®t pas chez les autres clients.
 const mergeSessionData = (
   local: { invoiceItems: InvoiceItem[]; scannedItems: ScannedItem[]; colis?: Record<string, ColisGroupLine[]> },
   remote: { invoiceItems?: InvoiceItem[]; scannedItems?: ScannedItem[]; colis?: Record<string, ColisGroupLine[]>; _pruneScanIds?: string[]; _pruneInvoiceIds?: string[] }
@@ -156,7 +174,7 @@ const mergeSessionData = (
   };
 };
 
-// Fusion d'une liste d'entités par id (locale d'abord, distante ensuite)
+// Fusion d'une liste d'entitÃ©s par id (locale d'abord, distante ensuite)
 const mergeById = <T extends { id: string }>(local: T[], remote?: T[]): T[] => {
   if (!remote || remote.length === 0) return local;
   const map = new Map<string, T>();
@@ -172,7 +190,7 @@ function App() {
   const [view, setView] = useState<View>('HOME');
   const [sessions, setSessions] = useState<DeliverySession[]>(loadSessions);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(() => loadActiveSessionId());
-  const [currentPalette, setCurrentPalette] = useState<string>('');
+  const [currentPalette, setCurrentPalette] = useState<string>(ALL_PALETTES);
   const [manualFormOpen, setManualFormOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [invoiceItems, setInvoiceItems] = useState<InvoiceItem[]>([]);
@@ -200,7 +218,7 @@ function App() {
     }
   });
 
-  // -- AUTH: écran login au démarrage --
+  // -- AUTH: Ã©cran login au dÃ©marrage --
   const [currentUser, setCurrentUserState] = useState<any>(() => {
     ensureDefaultAdmin();
     return getCurrentUser();
@@ -213,7 +231,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
   const [showSyncModal, setShowSyncModal] = useState<boolean>(false);
   const [newSessionSignal, setNewSessionSignal] = useState<number>(0);
 
-  // Fermer le menu admin au clic à l'extérieur
+  // Fermer le menu admin au clic Ã  l'extÃ©rieur
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       if (adminMenuRef.current && !adminMenuRef.current.contains(e.target as Node)) {
@@ -233,7 +251,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
   const [syncConnected, setSyncConnected] = useState<boolean>(false);
   const [lastSyncAt, setLastSyncAt] = useState<number | null>(null);
 
-  // Autodétection de l'IP du serveur au premier lancement si aucune IP n'est configurée
+  // AutodÃ©tection de l'IP du serveur au premier lancement si aucune IP n'est configurÃ©e
   useEffect(() => {
     if (!serverUrl) {
       autoDetectServerUrl().then((detected) => {
@@ -244,7 +262,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
       });
     }
   }, []);
-  // Identifiant unique de ce client (anti-écho SSE + suivi côté serveur)
+  // Identifiant unique de ce client (anti-Ã©cho SSE + suivi cÃ´tÃ© serveur)
   const clientIdRef = useRef<string | null>(null);
 
   // Initialize clientIdRef on mount
@@ -263,12 +281,12 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     }
   }, []);
 
-  // Marqueur « l'utilisateur vient de modifier la session active » — push temps réel
+  // Marqueur Â« l'utilisateur vient de modifier la session active Â» â€” push temps rÃ©el
   const viewDirtyRef = useRef(false);
   const activeSessionIdRef = useRef<string | null>(null);
   const mirrorPendingRef = useRef(false);
 
-  // Applique l'URL saisie (bouton "Enregistrer") -> ne redéclenche SSE qu'ici
+  // Applique l'URL saisie (bouton "Enregistrer") -> ne redÃ©clenche SSE qu'ici
   const applyServerUrl = (url: string) => {
     const normalized = normalizeServerUrl(url.trim());
     setServerUrl(normalized);
@@ -276,7 +294,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     setServerDraft(normalized);
   };
 
-  // Active/désactive la synchro
+  // Active/dÃ©sactive la synchro
   const toggleSync = (on: boolean) => {
     setSyncEnabled(on);
     setSyncEnabledState(on);
@@ -297,7 +315,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     setCurrentUserState(null);
   };
 
-  // Fusionne un état distant dans l'état local (jamais de perte locale)
+  // Fusionne un Ã©tat distant dans l'Ã©tat local (jamais de perte locale)
   const applyRemoteState = useCallback((remote: SyncState) => {
     if (!remote) return;
     setSessions(prev => {
@@ -326,7 +344,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     setExpediteurs(prev => mergeById(prev, remote.expediteurs));
   }, []);
 
-  // Pull initial au montage si synchro activée (puis renvoi des push en attente)
+  // Pull initial au montage si synchro activÃ©e (puis renvoi des push en attente)
   useEffect(() => {
     if (!syncEnabled || !serverUrl) return;
     setPushContext(serverUrl, clientIdRef.current);
@@ -337,7 +355,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     })();
   }, [syncEnabled, serverUrl, applyRemoteState]);
 
-  // Pull garanti au montage, même si syncDisabled
+  // Pull garanti au montage, mÃªme si syncDisabled
   useEffect(() => {
     if (!serverUrl) return;
     setPushContext(serverUrl, clientIdRef.current);
@@ -349,7 +367,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
   }, []);
 
 
-  // SSE temps réel
+  // SSE temps rÃ©el
   useEffect(() => {
     if (!syncEnabled || !serverUrl) {
       setSyncConnected(false);
@@ -359,7 +377,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
       serverUrl,
       (data) => {
         const { type, payload } = data;
-        // Mettre à jour le timestamp de dernière synchro à chaque événement reçu
+        // Mettre Ã  jour le timestamp de derniÃ¨re synchro Ã  chaque Ã©vÃ©nement reÃ§u
         if (type === 'session' || type === 'session-deleted' || type === 'article' || type === 'client' || type === 'expediteur' || type === 'article-deleted' || type === 'client-deleted' || type === 'expediteur-deleted' || type === 'full') {
           setLastSyncAt(Date.now());
         }
@@ -382,7 +400,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
             };
             const next = prev.map((s) => (s.id === payload.id ? merged : s));
             saveSessions(next);
-            // L'écran de la session ouverte se rafraîchit en temps réel
+            // L'Ã©cran de la session ouverte se rafraÃ®chit en temps rÃ©el
             if (activeSessionIdRef.current === payload.id) {
               mirrorPendingRef.current = true;
             }
@@ -419,15 +437,15 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
         clientId: clientIdRef.current,
         onStatus: (connected) => setSyncConnected(connected),
         onReconnect: () => {
-          // Au rétablissement de la connexion : renvoyer les données en attente
-          // puis re-pull pour réconcilier l'état.
+          // Au rÃ©tablissement de la connexion : renvoyer les donnÃ©es en attente
+          // puis re-pull pour rÃ©concilier l'Ã©tat.
           flushNow().then(async () => {
             const remote = await pullState(serverUrl);
             if (remote) applyRemoteState(remote);
           });
         },
         onResume: () => {
-          // Reprise depuis foreground (Capacitor) : flush + re-pull immédiat
+          // Reprise depuis foreground (Capacitor) : flush + re-pull immÃ©diat
           flushNow().then(async () => {
             const remote = await pullState(serverUrl);
             if (remote) applyRemoteState(remote);
@@ -438,7 +456,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     return unsub;
   }, [syncEnabled, serverUrl, applyRemoteState]);
 
-  // Miroir : copie les données distantes fusionnées dans l'écran de session actif
+  // Miroir : copie les donnÃ©es distantes fusionnÃ©es dans l'Ã©cran de session actif
   useEffect(() => {
     if (!mirrorPendingRef.current) return;
     mirrorPendingRef.current = false;
@@ -449,8 +467,8 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     setColisMap(s.colis || {});
   }, [sessions, activeSessionId]);
 
-  // Push temps réel : toute modification de la session active (scan, édition,
-  // colisage⬦) est persistée localement ET poussée immédiatement au serveur.
+  // Push temps rÃ©el : toute modification de la session active (scan, Ã©dition,
+  // colisageâ¬¦) est persistÃ©e localement ET poussÃ©e immÃ©diatement au serveur.
   useEffect(() => {
     if (!syncEnabled || !serverUrl || !activeSessionId) return;
     if (!viewDirtyRef.current) return;
@@ -464,7 +482,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     enqueuePush('session', updated, serverUrl, clientIdRef.current);
   }, [syncEnabled, serverUrl, activeSessionId, invoiceItems, scannedItems, colisMap, sessions]);
 
-  // Push vers le serveur via la file séquentielle (aucune perte même en rafale)
+  // Push vers le serveur via la file sÃ©quentielle (aucune perte mÃªme en rafale)
   const schedulePush = useCallback(
     (type: 'session' | 'article' | 'client' | 'expediteur' | 'session-deleted' | 'article-deleted' | 'client-deleted' | 'expediteur-deleted', payload: any) => {
       if (!syncEnabled || !serverUrl) return;
@@ -483,7 +501,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
         setInvoiceItems(session.invoiceItems || []);
         setScannedItems(session.scannedItems || []);
         setColisMap(session.colis || {});
-        setCurrentPalette(session.paletteId || ALL_PALETTES);
+        setCurrentPalette(loadPersistedPalette(activeSessionId));
         setView('SESSION');
       } else {
         // Session ID exists but not found in local sessions - clear it
@@ -493,7 +511,14 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     }
   }, [activeSessionId, sessions]);
 
-  // Ref miroir de l'id actif (accessible dans les callbacks SSE sans dépendance)
+  // Persiste le choix de palette localement (sessionStorage, propre Ã  cet appareil/poste)
+  useEffect(() => {
+    if (activeSessionId) {
+      savePersistedPalette(activeSessionId, currentPalette);
+    }
+  }, [currentPalette, activeSessionId]);
+
+  // Ref miroir de l'id actif (accessible dans les callbacks SSE sans dÃ©pendance)
   useEffect(() => {
     activeSessionIdRef.current = activeSessionId;
     if (!activeSessionId) viewDirtyRef.current = false;
@@ -595,8 +620,8 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
   const isClosed = !!activeSession?.closed;
 
   // -- LOGIC: Reconciliation --
-  // La quantité effective d'une ligne est la quantité scannée, sauf si les colis
-  // ont été modifiés manuellement (nb colis — qté/colis) : c'est alors la quantité
+  // La quantitÃ© effective d'une ligne est la quantitÃ© scannÃ©e, sauf si les colis
+  // ont Ã©tÃ© modifiÃ©s manuellement (nb colis â€” qtÃ©/colis) : c'est alors la quantitÃ©
   // des colis qui fait foi, ce qui peut faire changer le statut (MATCH/PARTIAL/...).
   const reconciliationData = useMemo(() => {
     const qtyByKey = new Map<string, number>();
@@ -632,7 +657,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
 
     qtyByKey.forEach((qty, key) => {
       if (statusByKey.has(key) || qty <= 0) return;
-      const idx = key.indexOf('-');
+      const idx = key.lastIndexOf('-');
       const cableCode = key.slice(0, idx);
       const orderNumber = key.slice(idx + 1);
       statusByKey.set(key, {
@@ -654,7 +679,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
   const missingCount = useMemo(() => reconciliationData.filter(r => r.status === 'MISSING').length, [reconciliationData]);
   const distinctPalettes = useMemo(() => new Set(scannedItems.map(i => i.paletteId).filter(Boolean)).size, [scannedItems]);
 
-  // -- LOGIC: New KPI — article-count-based progression --
+  // -- LOGIC: New KPI â€” article-count-based progression --
   const totalArticleCount = useMemo(() => invoiceItems.length, [invoiceItems]);
   const closedArticleCount = useMemo(
     () => reconciliationData.filter(r => r.status === 'MATCH' || r.status === 'EXTRA').length,
@@ -672,15 +697,15 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
   const scannedPaletteCount = distinctPalettes;
   const progress = totalArticleCount > 0 ? Math.round((closedArticleCount / totalArticleCount) * 100) : 0;
 
-  // -- LOGIC: Palettes définies pour la session (PAL-001 ⬦ PAL-0NN) --
-  // Le nombre de palettes est fixé à la création/modification de la session :
+  // -- LOGIC: Palettes dÃ©finies pour la session (PAL-001 â¬¦ PAL-0NN) --
+  // Le nombre de palettes est fixÃ© Ã  la crÃ©ation/modification de la session :
   // impossible d'en utiliser plus que ce nombre.
   const paletteList = useMemo(() => {
     const count = activeSession?.paletteCount || Math.max(1, distinctPalettes);
     return Array.from({ length: count }, (_, i) => `PAL-${String(i + 1).padStart(3, '0')}`);
   }, [activeSession?.paletteCount, distinctPalettes]);
 
-  // Colis (étiquettes) regroupés par ligne (code câble + n° ordre)
+  // Colis (Ã©tiquettes) regroupÃ©s par ligne (code cÃ¢ble + nÂ° ordre)
   const colisByRow = useMemo(() => {
     const result: Record<string, ColisGroupLine[]> = {};
     computeColisGroups(scannedItems).forEach(g => {
@@ -691,19 +716,19 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     return result;
   }, [scannedItems]);
 
-  // -- LOGIC: Colis de la palette à imprimer (scannés + modifications manuelles synchronisées) --
-  // Regroupe les lignes de même article, même N° d'ordre et même quantité par colis.
-  // Chaque groupe produit une seule ligne agrégée:
-  //  - nbColis = nombre de colis accumulés
-  //  - qtyPerColis = quantité unitaire par colis
-  //  - totalQty = nbColis × qtyPerColis
-  // Tous les types de codes sont conservés tels quels (aucune conversion) :
-  //  - codes présents dans le catalogue articles : désignation + poids
-  //  - codes non référencés (article non étiqueté / code d'un autre type) : affichés quand même, poids '-'
-  // Les lignes de colisage manuelles sont prises en compte dans tous les états :
-  //  - sans palette : appliquées à toutes les palettes (anciennes saisies)
-  //  - avec palette : appliquées uniquement à la palette imprimée
-  //  - ajoutées pour un code/ordre sans étiquette scannée dans la palette : ajoutées quand même
+  // -- LOGIC: Colis de la palette Ã  imprimer (scannÃ©s + modifications manuelles synchronisÃ©es) --
+  // Regroupe les lignes de mÃªme article, mÃªme NÂ° d'ordre et mÃªme quantitÃ© par colis.
+  // Chaque groupe produit une seule ligne agrÃ©gÃ©e:
+  //  - nbColis = nombre de colis accumulÃ©s
+  //  - qtyPerColis = quantitÃ© unitaire par colis
+  //  - totalQty = nbColis Ã— qtyPerColis
+  // Tous les types de codes sont conservÃ©s tels quels (aucune conversion) :
+  //  - codes prÃ©sents dans le catalogue articles : dÃ©signation + poids
+  //  - codes non rÃ©fÃ©rencÃ©s (article non Ã©tiquetÃ© / code d'un autre type) : affichÃ©s quand mÃªme, poids '-'
+  // Les lignes de colisage manuelles sont prises en compte dans tous les Ã©tats :
+  //  - sans palette : appliquÃ©es Ã  toutes les palettes (anciennes saisies)
+  //  - avec palette : appliquÃ©es uniquement Ã  la palette imprimÃ©e
+  //  - ajoutÃ©es pour un code/ordre sans Ã©tiquette scannÃ©e dans la palette : ajoutÃ©es quand mÃªme
   const colisDetailForPalette = useCallback((paletteId: string): { cableCode: string; orderNumber: string; qtyPerColis: number; nbColis: number; totalQty: number }[] => {
     const base = scannedItems.filter(s => s.paletteId === paletteId);
     const manualByKey = new Map<string, ColisGroupLine[]>();
@@ -712,36 +737,36 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
       if (applicable.length > 0) manualByKey.set(key, applicable);
     });
 
-    // Collecte préalable des lignes scannées non remplacées par une saisie manuelle
-    const scannedRows: { cableCode: string; orderNumber: string; qtyPerColis: number }[] = [];
+    // Collecte prÃ©alable des lignes scannÃ©es non remplacÃ©es par une saisie manuelle
+    const scannedRows: { cableCode: string; orderNumber: string; qtyPerColis: number; nbColis: number }[] = [];
     base.forEach(s => {
       const key = `${s.cableCode}-${s.orderNumber}`;
       if (manualByKey.has(key)) return;
-      scannedRows.push({ cableCode: s.cableCode, orderNumber: s.orderNumber, qtyPerColis: s.quantity });
+      scannedRows.push({ cableCode: s.cableCode, orderNumber: s.orderNumber, qtyPerColis: s.quantity, nbColis: 1 });
     });
 
-    // Collecte des lignes manuelles (remplacées ou ajoutées) : une entrée par colis déclaré
-    const manualRows: { cableCode: string; orderNumber: string; qtyPerColis: number }[] = [];
+    // Collecte des lignes manuelles (remplacÃ©es ou ajoutÃ©es) : une entrÃ©e par colis dÃ©clarÃ©
+    const manualRows: { cableCode: string; orderNumber: string; qtyPerColis: number; nbColis: number }[] = [];
     manualByKey.forEach((lines, key) => {
-      const idx = key.indexOf('-');
+      const idx = key.lastIndexOf('-');
       if (idx <= 0) return;
       const cableCode = key.slice(0, idx);
       const orderNumber = key.slice(idx + 1);
       lines.forEach(l => {
-        manualRows.push({ cableCode, orderNumber, qtyPerColis: l.qtyPerColis });
+        manualRows.push({ cableCode, orderNumber, qtyPerColis: l.qtyPerColis, nbColis: l.nbColis });
       });
     });
 
-    // Agrégation: regrouper par cableCode + orderNumber + qtyPerColis
+    // AgrÃ©gation: regrouper par cableCode + orderNumber + qtyPerColis
     const allRows = [...scannedRows, ...manualRows];
     const groupMap = new Map<string, { cableCode: string; orderNumber: string; qtyPerColis: number; nbColis: number }>();
     allRows.forEach(r => {
       const groupKey = `${r.cableCode}|${r.orderNumber}|${r.qtyPerColis}`;
       const existing = groupMap.get(groupKey);
       if (existing) {
-        existing.nbColis += 1;
+        existing.nbColis += r.nbColis;
       } else {
-        groupMap.set(groupKey, { cableCode: r.cableCode, orderNumber: r.orderNumber, qtyPerColis: r.qtyPerColis, nbColis: 1 });
+        groupMap.set(groupKey, { cableCode: r.cableCode, orderNumber: r.orderNumber, qtyPerColis: r.qtyPerColis, nbColis: r.nbColis });
       }
     });
 
@@ -754,7 +779,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     }));
   }, [scannedItems, colisMap]);
 
-  // -- HANDLERS --  // Debounce 3 secondes PAR ÉTIQUETTE (même cableCode + orderNumber)
+  // -- HANDLERS --  // Debounce 3 secondes PAR Ã‰TIQUETTE (mÃªme cableCode + orderNumber)
   const handleScan = useCallback((barcodeString: string) => {
     if (isClosed) return;
 
@@ -762,7 +787,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
 
     // Bloquer si palette = "TOUTES" ou vide
     if (!currentPalette || currentPalette === ALL_PALETTES) {
-      showAlert('Veuillez sélectionner une palette avant de scanner.');
+      showAlert('Veuillez sÃ©lectionner une palette pour activer le scan.');
       return;
     }
     viewDirtyRef.current = true;
@@ -771,7 +796,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     const lowerBarcode = barcodeString.toLowerCase();
     if (lowerBarcode.includes('msamtphone') || lowerBarcode.includes('douchiette android')) {
      // Extract parts for the special invoice model
-     // NEW FORMAT: cable;qty;order  (le « ; » est le SEUL séparateur)
+     // NEW FORMAT: cable;qty;order  (le Â« ; Â» est le SEUL sÃ©parateur)
      const specialParse = parseBarcodeString(barcodeString);
      const cable = specialParse.cableCode;
      const order = specialParse.orderNumber;
@@ -796,23 +821,23 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
           timestamp: new Date(now)
         };
         setScannedItems(prev => [newItem, ...prev]);
-        // Mettre à jour lastScanAt sur la session active
+        // Mettre Ã  jour lastScanAt sur la session active
         if (activeSessionId) {
           setSessions(prev => prev.map(s => 
             s.id === activeSessionId ? { ...s, lastScanAt: now } : s
           ));
         }
       }
-      // Feedback haptique + sonore (scan autorisé et stocké)
+      // Feedback haptique + sonore (scan autorisÃ© et stockÃ©)
       triggerScanFeedback();
       return;
     }
 
     // Normal processing
-    // NOUVEAU FORMAT: CodeCable;Quantité;NuméroOrdre
-    // (quantité en 2e position, numéro d'ordre en 3e)
-    // Utilise le parseur partagé: seul « ; » sépare code, quantité et numéro d'ordre.
-    // Les caractères spéciaux (-, /, ., _, *, etc.) dans le code câble sont conservés.
+    // NOUVEAU FORMAT: CodeCable;QuantitÃ©;NumÃ©roOrdre
+    // (quantitÃ© en 2e position, numÃ©ro d'ordre en 3e)
+    // Utilise le parseur partagÃ©: seul Â« ; Â» sÃ©pare code, quantitÃ© et numÃ©ro d'ordre.
+    // Les caractÃ¨res spÃ©ciaux (-, /, ., _, *, etc.) dans le code cÃ¢ble sont conservÃ©s.
     const parsed = parseBarcodeString(barcodeString);
 
     // Extraire les infos du scan actuel
@@ -822,11 +847,11 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     const isValidFormat = parsed.isValidFormat;
 
     if (!isValidFormat) {
-      showAlert("Format de code barre invalide. Attendu: CodeCable;Quantité;NuméroOrdre");
+      showAlert("Format de code barre invalide. Attendu: CodeCable;QuantitÃ©;NumÃ©roOrdre");
       return;
     }
 
-    // Mode rafale: aucun debounce, aucune confirmation — ajout immédiat
+    // Mode rafale: aucun debounce, aucune confirmation â€” ajout immÃ©diat
     // Ajouter le scan
     const newItem: ScannedItem = {
       id: nextScanId(),
@@ -839,19 +864,19 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     };
     setScannedItems(prev => [newItem, ...prev]);
     
-    // Feedback haptique + sonore (scan autorisé et stocké)
+    // Feedback haptique + sonore (scan autorisÃ© et stockÃ©)
     triggerScanFeedback();
     
-    // Mettre à jour lastScanAt sur la session active
+    // Mettre Ã  jour lastScanAt sur la session active
     if (activeSessionId) {
       setSessions(prev => prev.map(s => 
         s.id === activeSessionId ? { ...s, lastScanAt: now } : s
       ));
     }
 
-    // SYNCHRONISATION TEMPS RÉEL - broadcast SSE
+    // SYNCHRONISATION TEMPS RÃ‰EL - broadcast SSE
     if (activeSessionId && syncEnabled) {
-      // Déclencher une sync immédiate via l'API serveur
+      // DÃ©clencher une sync immÃ©diate via l'API serveur
       fetch(`${serverUrl}/api/sessions/${activeSessionId}/scan`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -859,7 +884,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
           scannedItem: newItem,
           sessionId: activeSessionId 
         })
-      }).catch(() => {}); // Silent fail, SSE recevra la mise à jour
+      }).catch(() => {}); // Silent fail, SSE recevra la mise Ã  jour
     }
 
   }, [currentPalette, activeSessionId, isClosed, serverUrl, syncEnabled]);
@@ -878,7 +903,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
       addSessionPrunes(activeSessionId, [scanId]);
     }
     
-    // Sync serveur immédiate
+    // Sync serveur immÃ©diate
     if (activeSessionId && syncEnabled) {
       fetch(`${serverUrl}/api/sessions/${activeSessionId}/delete-scan`, {
         method: 'POST',
@@ -891,60 +916,51 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
   const handleEditRow = (row: ReconciliationStatus, newQuantity: number) => {
     if (isClosed) return;
     viewDirtyRef.current = true;
-    // Suppression des anciens scans de la ligne (remplacés par la nouvelle quantité)
+    // Suppression des anciens scans de la ligne (remplaces par la nouvelle quantite)
     const removedIds = scannedItems
       .filter((s) => s.cableCode === row.item.cableCode && s.orderNumber === row.item.orderNumber)
       .map((s) => s.id);
     if (activeSessionId) addSessionPrunes(activeSessionId, removedIds);
     
-    // Mettre à jour les scans localement
+    // Mettre a jour les scans localement
     setScannedItems(prev => {
       const kept = prev.filter(s => !(s.cableCode === row.item.cableCode && s.orderNumber === row.item.orderNumber));
-      if (newQuantity <= 0) return kept;
-      const scan: ScannedItem = {
-        id: nextScanId(),
-        originalBarcode: `${row.item.cableCode};${newQuantity};${row.item.orderNumber}`,
-        cableCode: row.item.cableCode,
-        orderNumber: row.item.orderNumber,
-        quantity: newQuantity,
-        paletteId: currentPalette && currentPalette !== ALL_PALETTES ? currentPalette : '',
-        timestamp: new Date(),
-      };
-      return [scan, ...kept];
-    });
-    
-    // SYNCHRONISATION TEMPS RÉEL pour édition d'une ligne
-    if (activeSessionId && syncEnabled && serverUrl && clientIdRef.current) {
-      const session = sessions.find(s => s.id === activeSessionId);
-      if (session) {
-        const updatedScannedItems = scannedItems.filter(s => !(s.cableCode === row.item.cableCode && s.orderNumber === row.item.orderNumber));
-        if (newQuantity > 0) {
-          updatedScannedItems.unshift({
-            id: nextScanId(),
-            originalBarcode: `${row.item.cableCode};${newQuantity};${row.item.orderNumber}`,
-            cableCode: row.item.cableCode,
-            orderNumber: row.item.orderNumber,
-            quantity: newQuantity,
-            paletteId: currentPalette && currentPalette !== ALL_PALETTES ? currentPalette : '',
-            timestamp: new Date(),
-          });
-        }
-        const updatedSession = { ...session, scannedItems: updatedScannedItems };
-        enqueuePush('session', updatedSession, serverUrl, clientIdRef.current);
-        
-        // SSE push direct
-        fetch(`${serverUrl}/api/sessions/${activeSessionId}/scan`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ 
-            scannedItem: updatedScannedItems[0],
-            sessionId: activeSessionId,
-            edit: true,
-            removedIds: removedIds
-          })
-        }).catch(() => {});
+      let updatedScannedItems: ScannedItem[] = kept;
+      if (newQuantity > 0) {
+        const scan: ScannedItem = {
+          id: nextScanId(),
+          originalBarcode: `${row.item.cableCode};${newQuantity};${row.item.orderNumber}`,
+          cableCode: row.item.cableCode,
+          orderNumber: row.item.orderNumber,
+          quantity: newQuantity,
+          paletteId: currentPalette && currentPalette !== ALL_PALETTES ? currentPalette : '',
+          timestamp: new Date(),
+        };
+        updatedScannedItems = [scan, ...kept];
       }
-    }
+      
+      // SYNCHRONISATION TEMPS REEL pour edition d une ligne
+      if (activeSessionId && syncEnabled && serverUrl && clientIdRef.current) {
+        const session = sessions.find(s => s.id === activeSessionId);
+        if (session) {
+          enqueuePush('session', { ...session, scannedItems: updatedScannedItems }, serverUrl, clientIdRef.current);
+          
+          // SSE push direct
+          fetch(`${serverUrl}/api/sessions/${activeSessionId}/scan`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ 
+              scannedItem: updatedScannedItems[0],
+              sessionId: activeSessionId,
+              edit: true,
+              removedIds: removedIds
+            })
+          }).catch(() => {});
+        }
+      }
+      
+      return updatedScannedItems;
+    });
   };
 
   const handleDeleteRow = (row: ReconciliationStatus) => {
@@ -958,14 +974,14 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
         .map((s) => s.id);
       if (activeSessionId) addSessionPrunes(activeSessionId, removedIds);
       
-      setScannedItems(prev => prev.filter(s => !(s.cableCode === row.item.cableCode && s.orderNumber === row.item.orderNumber)));
-      
-      // SYNCHRONISATION TEMPS RÉEL pour suppression d'une ligne hors-facture
+      setScannedItems(prev => {
+        const filtered = prev.filter(s => !(s.cableCode === row.item.cableCode && s.orderNumber === row.item.orderNumber));
+      // SYNCHRONISATION TEMPS RÃ‰EL pour suppression d'une ligne hors-facture
       if (activeSessionId && syncEnabled && serverUrl && clientIdRef.current) {
         const session = sessions.find(s => s.id === activeSessionId);
         if (session) {
-          const updatedScannedItems = scannedItems.filter(s => !(s.cableCode === row.item.cableCode && s.orderNumber === row.item.orderNumber));
-          const updatedSession = { ...session, scannedItems: updatedScannedItems };
+
+          const updatedSession = { ...session, scannedItems: filtered };
           enqueuePush('session', updatedSession, serverUrl, clientIdRef.current);
           
           fetch(`${serverUrl}/api/sessions/${activeSessionId}/delete-scan`, {
@@ -975,18 +991,20 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
           }).catch(() => {});
         }
       }
+        return filtered;
+      });
     } else {
-      // Ligne de facture : suppression de la ligne (prune pour éviter la résurrection)
+      // Ligne de facture : suppression de la ligne (prune pour Ã©viter la rÃ©surrection)
       if (activeSessionId) addSessionPrunes(activeSessionId, [], [row.item.id]);
-      setInvoiceItems(prev => prev.filter(inv => inv.id !== row.item.id));
-      
-      // SYNCHRONISATION TEMPS RÉEL pour suppression d'une ligne de facture
+      setInvoiceItems(prev => {
+        const filtered = prev.filter(inv => inv.id !== row.item.id);
+      // SYNCHRONISATION TEMPS RÃ‰EL pour suppression d'une ligne de facture
       if (activeSessionId && syncEnabled && serverUrl && clientIdRef.current) {
         const session = sessions.find(s => s.id === activeSessionId);
         if (session) {
           const updatedSession = {
             ...session,
-            invoiceItems: session.invoiceItems.filter(i => i.id !== row.item.id),
+            invoiceItems: filtered,
             _pruneInvoiceIds: [...(session._pruneInvoiceIds || []), row.item.id]
           };
           enqueuePush('session', updatedSession, serverUrl, clientIdRef.current);
@@ -998,6 +1016,8 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
           }).catch(() => {});
         }
       }
+        return filtered;
+      });
     }
   };
 
@@ -1086,7 +1106,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     }
   };
 
-  // -- CRUD ENTITÉS : modification / suppression (persistance locale + synchro) --
+  // -- CRUD ENTITÃ‰S : modification / suppression (persistance locale + synchro) --
   const handleUpdateArticle = (article: Article) => {
     setArticles(prev => {
       const next = prev.map(a => (a.id === article.id ? article : a));
@@ -1141,8 +1161,8 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     schedulePush('expediteur-deleted', { id });
   };
 
-  // -- AJOUT MANUEL D'ARTICLE (créé une ligne facture + un scan) --
-  // Synchronisation temps réel ajoutée pour toutes les modifications
+  // -- AJOUT MANUEL D'ARTICLE (crÃ©Ã© une ligne facture + un scan) --
+  // Synchronisation temps rÃ©el ajoutÃ©e pour toutes les modifications
   const handleManualAddItem = useCallback((cableCode: string, quantity: number, orderNumber: string, paletteId: string) => {
     if (isClosed) return;
     viewDirtyRef.current = true;
@@ -1162,7 +1182,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     };
     setScannedItems(prev => [newScannedItem, ...prev]);
     
-    // SYNCHRONISATION TEMPS RÉEL pour ajout manuel
+    // SYNCHRONISATION TEMPS RÃ‰EL pour ajout manuel
     if (activeSessionId && syncEnabled && serverUrl && clientIdRef.current) {
       const session = sessions.find(s => s.id === activeSessionId);
       if (session) {
@@ -1175,7 +1195,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
         // Push local vers le serveur
         enqueuePush('session', updatedSession, serverUrl, clientIdRef.current);
         
-        // SSE push direct pour sync immédiate
+        // SSE push direct pour sync immÃ©diate
         fetch(`${serverUrl}/api/sessions/${activeSessionId}/scan`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1185,7 +1205,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
             manualAdd: true,
             invoiceItem: { id: invId, cableCode, orderNumber, expectedQuantity: quantity }
           })
-        }).catch(() => {}); // Silent fail, SSE recevra la mise à jour
+        }).catch(() => {}); // Silent fail, SSE recevra la mise Ã  jour
       }
     }
   }, [isClosed, currentPalette, activeSessionId, syncEnabled, serverUrl, clientIdRef, sessions, enqueuePush]);
@@ -1240,7 +1260,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
 
 const handlePrintPalette = async () => {
     if (!currentPalette || currentPalette === ALL_PALETTES) {
-      showAlert('Saisissez d\'abord un numéro de palette (autre que « Tous »).');
+      showAlert('Saisissez d\'abord un numÃ©ro de palette (autre que Â« Tous Â»).');
       return;
     }
     setPrintPalette(currentPalette);
@@ -1276,13 +1296,13 @@ const handlePrintPalette = async () => {
     setInvoiceItems(session.invoiceItems);
     setScannedItems(session.scannedItems);
     setColisMap(session.colis || {});
-    setCurrentPalette(session.paletteId || ALL_PALETTES);
+     setCurrentPalette(loadPersistedPalette(session.id));
     setView('SESSION');
   };
 
   const backToList = () => {
     if (activeSessionId) {
-      // Persiste et pousse la session avant de quitter l'écran (aucun scan perdu)
+      // Persiste et pousse la session avant de quitter l'Ã©cran (aucun scan perdu)
       const cur = sessions.find((s) => s.id === activeSessionId);
       if (cur) {
         const updated = {
@@ -1304,9 +1324,9 @@ const handlePrintPalette = async () => {
     saveActiveSessionId(null);
   };
 
-  // -- NAVIGATION MOBILE (écran d'accueil + barre du bas) --
+  // -- NAVIGATION MOBILE (Ã©cran d'accueil + barre du bas) --
 
-  // Bouton « Retour » : ferme sessions/modales et revient au menu principal (HOME)
+  // Bouton Â« Retour Â» : ferme sessions/modales et revient au menu principal (HOME)
   const handleMenuReturn = useCallback(() => {
     if (view === 'SESSION') backToList();
     else {
@@ -1340,7 +1360,7 @@ const handlePrintPalette = async () => {
     setView('SCAN_LIST');
   };
 
-  // Ouvre la dernière session avec activité de scan (depuis menu Home ou barre Scan)
+  // Ouvre la derniÃ¨re session avec activitÃ© de scan (depuis menu Home ou barre Scan)
   const openScanFromMenu = () => {
     if (activeSessionId) {
       setView('SESSION');
@@ -1353,23 +1373,23 @@ const handlePrintPalette = async () => {
         setView('SESSION');
       } else {
         goSessions();
-        showAlert('Ouvrez une session de livraison pour scanner (aucune session avec activité de scan).');
+        showAlert('Ouvrez une session de livraison pour scanner (aucune session avec activitÃ© de scan).');
       }
     }
   };
 
   const handleLockSession = () => {
     if (view !== 'SESSION' || !activeSession) {
-      showAlert('Ouvrez d\'abord une session pour la clôturer.');
+      showAlert('Ouvrez d\'abord une session pour la clÃ´turer.');
       return;
     }
     showAlert(
-      `Clôturer la session de livraison de ${activeSession.client} ?`,
+      `ClÃ´turer la session de livraison de ${activeSession.client} ?`,
       {
         type: 'warning',
         actions: [
           { label: 'Annuler', style: 'secondary', action: () => {} },
-          { label: 'Clôturer', style: 'primary', action: () => handleCloseSession(activeSession.id) },
+          { label: 'ClÃ´turer', style: 'primary', action: () => handleCloseSession(activeSession.id) },
         ],
       }
     );
@@ -1407,7 +1427,7 @@ const handlePrintPalette = async () => {
               const remote = await pullState(serverUrl);
               if (remote) {
                 applyRemoteState(remote);
-                showAlert('Données tirées du serveur', { type: 'info' });
+                showAlert('DonnÃ©es tirÃ©es du serveur', { type: 'info' });
               } else {
                 showAlert('Impossible de joindre le serveur', { type: 'warning' });
               }
@@ -1510,7 +1530,7 @@ const sessionListView = (
               const remote = await pullState(serverUrl);
               if (remote) {
                 applyRemoteState(remote);
-                showAlert('Données tirées du serveur', { type: 'info' });
+                showAlert('DonnÃ©es tirÃ©es du serveur', { type: 'info' });
               } else {
                 showAlert('Impossible de joindre le serveur', { type: 'warning' });
               }
@@ -1590,18 +1610,18 @@ const sessionListView = (
             else if (nav === 'DASHBOARD') goHome();
             else if (nav === 'PARAMETRES') setShowSettings(true);
             else if (nav === 'INVENTORY') setShowArticles(true);
-            else if (nav === 'REPORTS') showAlert('Module Rapports à bientôt disponible.');
+            else if (nav === 'REPORTS') showAlert('Module Rapports Ã  bientÃ´t disponible.');
           }}
-           onNewScan={() => {
+onNewScan={() => {
             if (activeSessionId) {
               setView('SESSION');
-              // Conserver la palette active; sinon restaurer celle de la session
-              if (activeSession?.paletteId) {
-                setCurrentPalette(activeSession.paletteId);
+              const persisted = loadPersistedPalette(activeSessionId);
+              if (persisted && persisted !== ALL_PALETTES) {
+                setCurrentPalette(persisted);
               } else if (!currentPalette || currentPalette === ALL_PALETTES) {
                 const count = activeSession?.paletteCount || Math.max(1, distinctPalettes);
                 const list = Array.from({ length: count }, (_, i) => `PAL-${String(i + 1).padStart(3, '0')}`);
-                setCurrentPalette(list[0] || 'TOUTES');
+                setCurrentPalette(list[0] || ALL_PALETTES);
               }
             } else {
               setView('SESSION_LIST');
@@ -1623,7 +1643,7 @@ const sessionListView = (
     );
   }
 
-  // SCAN_LIST : liste des sessions non clôturées / en cours (pour scanner)
+  // SCAN_LIST : liste des sessions non clÃ´turÃ©es / en cours (pour scanner)
   if (view === 'SCAN_LIST') {
     const openSessions = sessions.filter(s => !s.closed);
     const scanListView = (
@@ -1683,7 +1703,7 @@ const sessionListView = (
               const remote = await pullState(serverUrl);
               if (remote) {
                 applyRemoteState(remote);
-                showAlert('Données tirées du serveur', { type: 'info' });
+                showAlert('DonnÃ©es tirÃ©es du serveur', { type: 'info' });
               } else {
                 showAlert('Impossible de joindre le serveur', { type: 'warning' });
               }
@@ -1793,7 +1813,7 @@ const sessionListView = (
     y += 22;
     doc.setFontSize(11);
     doc.setTextColor(90, 110, 140);
-    doc.text('Rapport de rapprochement à Session de livraison', 40, y);
+    doc.text('Rapport de rapprochement Ã  Session de livraison', 40, y);
     y += 28;
     doc.setFontSize(10);
     doc.setTextColor(40, 50, 70);
@@ -1804,11 +1824,11 @@ const sessionListView = (
 
     doc.setFontSize(12);
     doc.setTextColor(11, 25, 44);
-    doc.text('Résumé', 40, y); y += 18;
+    doc.text('RÃ©sumÃ©', 40, y); y += 18;
     doc.setFontSize(10);
     doc.setTextColor(40, 50, 70);
-    doc.text(`Articles clôturés : ${closedArticleCount} / ${totalArticleCount} (${progress}%)    Écarts : ${errorCount}`, 40, y); y += 16;
-    doc.text(`Anomalies (partiel + manquant + surplus + ajoutés) : ${partialCount + missingCount + extraCount + addedCount}`, 40, y); y += 26;
+    doc.text(`Articles clÃ´turÃ©s : ${closedArticleCount} / ${totalArticleCount} (${progress}%)    Ã‰carts : ${errorCount}`, 40, y); y += 16;
+    doc.text(`Anomalies (partiel + manquant + surplus + ajoutÃ©s) : ${partialCount + missingCount + extraCount + addedCount}`, 40, y); y += 26;
 
     doc.setFontSize(12);
     doc.setTextColor(11, 25, 44);
@@ -1817,7 +1837,7 @@ const sessionListView = (
     doc.setTextColor(60, 70, 90);
     const anomalies = reconciliationData.filter(r => r.status !== 'MATCH');
     if (anomalies.length === 0) {
-      doc.text('Aucune anomalie à rapprochement conforme.', 40, y);
+      doc.text('Aucune anomalie Ã  rapprochement conforme.', 40, y);
     } else {
       anomalies.forEach(r => {
         if (y > 770) { doc.addPage(); y = 50; }
@@ -1835,7 +1855,7 @@ const sessionListView = (
 
   const handleExportExcel = () => {
     if (!activeSession) return;
-    const header = ['Statut', 'Catégorie article', "Code câble", 'N° Ordre', 'Palette numéro', 'Nb colis', 'Scanné', 'Attendu', 'écart'];
+    const header = ['Statut', 'CatÃ©gorie article', "Code cÃ¢ble", 'NÂ° Ordre', 'Palette numÃ©ro', 'Nb colis', 'ScannÃ©', 'Attendu', 'Ã©cart'];
     const rows = reconciliationData.map(r => {
       const article = getArticleByCode(articles, r.item.cableCode);
       const key = `${r.item.cableCode}-${r.item.orderNumber}`;
@@ -1859,7 +1879,7 @@ const sessionListView = (
           <button
             onClick={backToList}
             className="p-2 -ml-2 rounded-xl hover:bg-slate-100 text-slate-600 active:scale-95 transition-all"
-            aria-label="Retour à la liste"
+            aria-label="Retour Ã  la liste"
           >
             <ArrowLeft size={22} />
           </button>
@@ -1869,14 +1889,14 @@ const sessionListView = (
             </h1>
             <p className="text-xs text-slate-500 truncate">
               {activeSession?.date}
-              {activeSession?.invoiceNumber ? ` · Facture ${activeSession.invoiceNumber}` : ' · Sans facture'}
+              {activeSession?.invoiceNumber ? ` Â· Facture ${activeSession.invoiceNumber}` : ' Â· Sans facture'}
             </p>
           </div>
         </div>
-        {/* Status badge — always visible on all screen sizes */}
+        {/* Status badge â€” always visible on all screen sizes */}
         {isClosed ? (
           <span className="px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap bg-emerald-100 text-emerald-700">
-            Clôturée
+            ClÃ´turÃ©e
           </span>
         ) : (
           statusMeta && (
@@ -1892,7 +1912,7 @@ const sessionListView = (
             <button
               onClick={() => handleReopenSession(activeSession!.id)}
               className="px-3 min-h-[44px] rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors flex items-center"
-              title="Rouvrir la session (déverrouille tous les champs)"
+              title="Rouvrir la session (dÃ©verrouille tous les champs)"
             >
               Rouvrir
             </button>
@@ -1900,14 +1920,14 @@ const sessionListView = (
             <button
               onClick={() => activeSession && handleCloseSession(activeSession.id)}
               className="px-3 min-h-[44px] rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold transition-colors flex items-center"
-              title="Clôturer la session (verrouille tous les champs)"
+              title="ClÃ´turer la session (verrouille tous les champs)"
             >
-              Clôturer
+              ClÃ´turer
             </button>
           )}
           {syncEnabled && lastSyncAt && (
-            <span className="text-xs text-slate-500 font-mono bg-slate-100 px-2 py-1 rounded" title="Dernière synchronisation">
-              Dernière synchro : {new Date(lastSyncAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+            <span className="text-xs text-slate-500 font-mono bg-slate-100 px-2 py-1 rounded" title="DerniÃ¨re synchronisation">
+              DerniÃ¨re synchro : {new Date(lastSyncAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
             </span>
           )}
           <button
@@ -1963,13 +1983,13 @@ const sessionListView = (
                         onClick={() => { setShowAdminMenu(false); setShowSettings(true); }}
                         className="w-full px-4 py-3 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2"
                       >
-                        <Settings size={16} /> Paramètres
+                        <Settings size={16} /> ParamÃ¨tres
                       </button>
                       <button
                         onClick={() => { setShowAdminMenu(false); handleLogout(); }}
                         className="w-full px-4 py-3 text-left text-sm font-medium text-rose-600 hover:bg-rose-50 flex items-center gap-2"
                       >
-                        <LogOut size={16} /> Déconnexion
+                        <LogOut size={16} /> DÃ©connexion
                       </button>
                     </div>
                   )}
@@ -1978,7 +1998,7 @@ const sessionListView = (
               <button
                 onClick={handleLogout}
                 className="px-3 min-h-[44px] rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-semibold transition-colors"
-                title="Se déconnecter"
+                title="Se dÃ©connecter"
               >
                 Quitter
               </button>
@@ -1986,7 +2006,7 @@ const sessionListView = (
           )}
         </div>
 
-        {/* Mobile: ⋮ actions dropdown (hidden on desktop) */}
+        {/* Mobile: â‹® actions dropdown (hidden on desktop) */}
         <div className="md:hidden relative">
           <button
             onClick={() => setShowActionMenu(!showActionMenu)}
@@ -2000,7 +2020,7 @@ const sessionListView = (
             <>
               <div className="fixed inset-0 z-30" onClick={() => setShowActionMenu(false)} aria-hidden="true" />
               <div className="absolute right-0 top-full mt-2 w-56 bg-white rounded-xl shadow-lg border border-slate-200 py-1 z-50 animate-fade-in">
-                {/* Clôturer / Rouvrir */}
+                {/* ClÃ´turer / Rouvrir */}
                 {isClosed ? (
                   <button
                     onClick={() => { setShowActionMenu(false); handleReopenSession(activeSession!.id); }}
@@ -2013,7 +2033,7 @@ const sessionListView = (
                     onClick={() => { setShowActionMenu(false); activeSession && handleCloseSession(activeSession.id); }}
                     className="w-full px-4 py-3 text-left text-sm font-medium text-amber-600 hover:bg-amber-50 flex items-center gap-2"
                   >
-                    Clôturer session
+                    ClÃ´turer session
                   </button>
                 )}
                 {/* Sync timestamp */}
@@ -2059,7 +2079,7 @@ const sessionListView = (
                       onClick={() => { setShowActionMenu(false); setShowSettings(true); }}
                       className="w-full px-4 py-3 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2"
                     >
-                      <Settings size={16} /> Paramètres
+                      <Settings size={16} /> ParamÃ¨tres
                     </button>
                   </>
                 )}
@@ -2078,7 +2098,7 @@ const sessionListView = (
         </div>
       </header>
 
-      {/* Fenêtre Paramètres (synchro serveur + comptes utilisateurs) */}
+      {/* FenÃªtre ParamÃ¨tres (synchro serveur + comptes utilisateurs) */}
       {showSettings && (
         <SettingsWindow
           serverUrl={serverUrl}
@@ -2090,7 +2110,7 @@ const sessionListView = (
             const remote = await pullState(serverUrl);
             if (remote) {
               applyRemoteState(remote);
-              showAlert('Données tirées du serveur', { type: 'info' });
+              showAlert('DonnÃ©es tirÃ©es du serveur', { type: 'info' });
             } else {
               showAlert('Impossible de joindre le serveur', { type: 'warning' });
             }
@@ -2114,11 +2134,11 @@ const sessionListView = (
            scannedPaletteCount={scannedPaletteCount}
          />
 
-        {/* Palette + Scanner — sticky on scroll */}
+        {/* Palette + Scanner â€” sticky on scroll */}
         <div className="sticky top-0 z-10 bg-white/95 backdrop-blur border-b border-slate-100 pb-4">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
             <div className="bg-white p-5 rounded-2xl shadow-md border border-slate-200">
-              <label className="block text-sm font-medium text-slate-700 mb-2">Numéro de Palette</label>
+              <label className="block text-sm font-medium text-slate-700 mb-2">NumÃ©ro de Palette</label>
               <div className="flex gap-2">
                 <select
                   value={currentPalette}
@@ -2134,18 +2154,18 @@ const sessionListView = (
                 <button
                   onClick={handlePrintPalette}
                   className="flex items-center gap-2 px-4 min-h-[44px] bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-sm font-medium transition-colors whitespace-nowrap"
-                  title="Imprimer les articles de la palette sélectionnée"
+                  title="Imprimer les articles de la palette sÃ©lectionnÃ©e"
                 >
                   <Printer size={16} /> Imprimer
                 </button>
               </div>
-              <p className="mt-2 text-xs text-slate-500">{isClosed ? 'Session clôturée - palette verrouillée.' : 'Choisissez une palette parmi celles définies pour cette session.'}</p>
+              <p className="mt-2 text-xs text-slate-500">{isClosed ? 'Session clÃ´turÃ©e - palette verrouillÃ©e.' : 'Choisissez une palette parmi celles dÃ©finies pour cette session.'}</p>
             </div>
-            <BarcodeScanner onScan={handleScan} disabled={!currentPalette || isClosed || !can(currentUser, 'SCAN_ARTICLES')} onManualAddClick={() => setManualFormOpen(true)} onShowHistory={() => setHistoryOpen(true)} />
+            <BarcodeScanner onScan={handleScan} disabled={!currentPalette || currentPalette === ALL_PALETTES || isClosed || !can(currentUser, 'SCAN_ARTICLES')} onManualAddClick={() => setManualFormOpen(true)} onShowHistory={() => setHistoryOpen(true)} />
           </div>
         </div>
 
-        {/* Détail du Rapprochement */}
+        {/* DÃ©tail du Rapprochement */}
         <ReconciliationTable
           data={reconciliationData}
           articles={articles}
@@ -2179,7 +2199,7 @@ const sessionListView = (
         />
       </main>
 
-      {/* Zone d'impression palette - format « Liste de colisage » joint */}
+      {/* Zone d'impression palette - format Â« Liste de colisage Â» joint */}
       {printPalette && (() => {
          const rows = colisDetailForPalette(printPalette);
          const totColis = rows.reduce((a, r) => a + r.nbColis, 0);
@@ -2199,35 +2219,37 @@ const sessionListView = (
          return (
            <div id="print-area" className="hidden print:block">
              <div className="p-8 text-slate-900">
-               <div className="text-center mb-6">
-                 <h1 className="text-3xl font-bold">PALETTE N° {printPalette}</h1>
-                 <p className="text-sm text-slate-500 mt-1">{today}</p>
-               </div>
+                <div className="text-center mb-6">
+                 <h1 className="text-3xl font-bold">PALETTE NÂ° {printPalette.replace(/^PAL-/, '')}</h1>
+                </div>
 
-               <table className="w-full border-collapse mb-4 text-sm">
-                 <tbody>
-                   <tr>
-                     <td className={`${th} w-1/2 align-top`}>
-                       <span className="font-bold uppercase">REFERENCE FACTURE:</span>&nbsp;
-                       <span className="font-medium">{activeSession?.invoiceNumber || 'à'}</span>
-                       <div className="mt-2">
-                         <span className="font-bold uppercase">DESTINATAIRE/DESTINATARIO</span>
-                         <div className="mt-1">
-                           <p className="font-semibold">{activeSession?.client || 'à'}</p>
-                           <p>{destinataire?.address || ''}</p>
-                           <p>{destinataire?.city || ''}</p>
-                           {destinataire?.phone && <p>{destinataire.phone}</p>}
+                <table className="w-full border-collapse mb-4 text-sm">
+                  <tbody>
+                    <tr>
+                      <td className={`${th} w-1/2 align-top`}>
+                        <span className="font-bold uppercase">REFERENCE FACTURE:</span>&nbsp;
+                        <span className="font-medium">{activeSession?.invoiceNumber || 'Ã '}</span>
+                        <div className="mt-2">
+                          <span className="font-bold uppercase">DESTINATAIRE/DESTINATARIO</span>
+                          <div className="mt-1">
+                            <p className="font-semibold">{activeSession?.client || 'Ã '}</p>
+                            <p>{destinataire?.address || ''}</p>
+                            <p>{destinataire?.city || ''}</p>
+                            {destinataire?.phone && <p>{destinataire.phone}</p>}
                          </div>
                        </div>
                      </td>
                      <td className={`${th} w-1/2 align-top`}>
                        <div>
-                         <span className="font-bold uppercase">PRÉPARER PAR</span>
-                         <p className="mt-0.5 font-medium">{printPrepareBy || '⬦'}</p>
+                         <span className="font-bold uppercase">PRÃ‰PARER PAR</span>
+                         <p className="mt-0.5 font-medium">{printPrepareBy || 'â¬¦'}</p>
                        </div>
                        <div className="mt-2">
-                         <span className="font-bold uppercase">EXPÉDITEUR/METTENTE</span>
+                         <span className="font-bold uppercase">EXPÃ‰DITEUR/METTENTE</span>
                          <p className="mt-0.5">{sender}</p>
+                       </div>
+                       <div className="mt-2 text-right">
+                         <span className="text-xs text-slate-400">{today}</span>
                        </div>
                      </td>
                    </tr>
@@ -2239,23 +2261,23 @@ const sessionListView = (
                    <tr className="bg-slate-100">
                      <th className={`${th} text-left`}>
                        <span className="block font-bold text-xs uppercase">Riferimento</span>
-                       <span className="block text-xs">Référence</span>
+                       <span className="block text-xs">RÃ©fÃ©rence</span>
                      </th>
                      <th className={`${th} text-center`}>
-                       <span className="block font-bold text-xs uppercase">N° Colli</span>
-                       <span className="block text-xs">N° Colis</span>
+                       <span className="block font-bold text-xs uppercase">NÂ° Colli</span>
+                       <span className="block text-xs">NÂ° Colis</span>
                      </th>
                      <th className={`${th} text-center`}>
                        <span className="block font-bold text-xs uppercase">Q.ta per collo</span>
                        <span className="block text-xs">Qte.par colis</span>
                      </th>
                      <th className={`${th} text-center`}>
-                       <span className="block font-bold text-xs uppercase">Q.tà Total</span>
+                       <span className="block font-bold text-xs uppercase">Q.tÃ  Total</span>
                        <span className="block text-xs">Qte Total</span>
                      </th>
                      <th className={`${th} text-center`}>
                        <span className="block font-bold text-xs uppercase">Numero Ordine</span>
-                       <span className="block text-xs">N° commande</span>
+                       <span className="block text-xs">NÂ° commande</span>
                      </th>
                      <th className={`${th} text-right`}>
                        <span className="block font-bold text-xs uppercase">Peso</span>
@@ -2273,7 +2295,7 @@ const sessionListView = (
                          <td className={`${th} font-mono font-semibold`}>
                            {r.cableCode}
                            <span className="block text-[10px] font-normal text-slate-500">
-                             {article ? article.designation : 'Code non référencé'}
+                             {article ? article.designation : 'Code non rÃ©fÃ©rencÃ©'}
                            </span>
                          </td>
                          <td className={`${th} text-center`}>{r.nbColis}</td>
@@ -2288,7 +2310,7 @@ const sessionListView = (
                      <td className={`${th} text-right font-bold uppercase`} colSpan={2}>Totaux</td>
                      <td className={`${th} text-center font-bold`}>{totColis}</td>
                      <td className={`${th} text-center font-bold`}>{totQty}</td>
-                     <td className={`${th} text-center`}>—</td>
+                     <td className={`${th} text-center`}>â€”</td>
                      <td className={`${th} text-right font-bold`}>{totPoids.toLocaleString('fr-FR', { minimumFractionDigits: 3 })}</td>
                    </tr>
                  </tbody>
@@ -2303,7 +2325,7 @@ const sessionListView = (
          );
        })()}
 
-      {/* Barre de navigation mobile en bas (Menu Principal / Session / Scan) à Historique DANS la session */}
+      {/* Barre de navigation mobile en bas (Menu Principal / Session / Scan) Ã  Historique DANS la session */}
       {isMobile && (
         <BottomNavBar
           active="SESSION"
@@ -2318,6 +2340,7 @@ const sessionListView = (
 }
 
 export default App;
+
 
 
 

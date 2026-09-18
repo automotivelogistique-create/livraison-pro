@@ -76,13 +76,15 @@ const scanKey = (s: ScannedItem): string => `${s.cableCode}-${s.orderNumber}`;
 interface ColisEditorProps {
   lines: ColisGroupLine[];
   palettes: string[];
+  cableCode?: string;
+  orderNumber?: string;
   locked?: boolean;
   hasScan?: boolean;
   onSave: (lines: ColisGroupLine[]) => void;
   onClose: () => void;
 }
 
-const ColisEditor: React.FC<ColisEditorProps> = ({ lines, palettes, locked = false, hasScan = false, onSave, onClose }) => {
+const ColisEditor: React.FC<ColisEditorProps> = ({ lines, palettes, cableCode, orderNumber, locked = false, hasScan = false, onSave, onClose }) => {
   const { showAlert } = useAlertDialog();
   const [draft, setDraft] = useState<ColisGroupLine[]>(
     lines.length > 0 ? lines.map(l => ({ ...l, palette: l.palette || '' })) : (hasScan ? [{ qtyPerColis: 1, nbColis: 1, palette: '' }] : [{ qtyPerColis: 0, nbColis: 0, palette: '' }])
@@ -128,14 +130,19 @@ const ColisEditor: React.FC<ColisEditorProps> = ({ lines, palettes, locked = fal
     <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-3 md:p-4 pt-[calc(env(safe-area-inset-top)+1rem)] pb-[calc(env(safe-area-inset-bottom)+1rem)]">
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[85dvh] flex flex-col">
         <div className="p-4 border-b border-slate-100 flex justify-between items-center">
-          <h3 className="font-bold text-slate-900 flex items-center gap-2">
-            <Boxes size={18} className="text-indigo-600" /> Modifier les colis
-            {locked && (
-              <span className="ml-2 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide bg-slate-200 text-slate-600">
-                Lecture seule
-              </span>
-            )}
-          </h3>
+           <h3 className="font-bold text-slate-900 flex items-center gap-2">
+             <Boxes size={18} className="text-indigo-600" /> Modifier les colis
+             {(cableCode || orderNumber) && (
+               <span className="text-sm font-normal text-slate-500">
+                 — Article : {cableCode || '—'} | Ordre : {orderNumber || '—'}
+               </span>
+             )}
+             {locked && (
+               <span className="ml-2 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide bg-slate-200 text-slate-600">
+                 Lecture seule
+               </span>
+             )}
+           </h3>
           <button onClick={onClose} className="p-2 rounded-lg hover:bg-slate-100 text-slate-500 transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center">
             <X size={18} />
           </button>
@@ -247,8 +254,9 @@ export const ReconciliationTable: React.FC<Props> = ({ data, articles, colisMap,
   };
   const paletteForQty = (key: string, qty: number): string => {
     const matches = scannedItems.filter(s => scanKey(s) === key && s.quantity === qty && s.paletteId);
+    if (matches.length === 0) return '';
     const palettes = Array.from(new Set(matches.map(s => s.paletteId)));
-    return palettes.length === 1 ? palettes[0] : '';
+    return palettes[0];
   };
 
   // Le filtre palette suit le champ « Numéro de Palette » de la session (« Tous » ⇒ aucun filtre)
@@ -850,6 +858,8 @@ export const ReconciliationTable: React.FC<Props> = ({ data, articles, colisMap,
           key={editorKey}
           hasScan={(data.find(r => rowKey(r) === editorKey)?.scannedQuantity ?? 0) > 0}
           locked={readOnly}
+          cableCode={data.find(r => rowKey(r) === editorKey)?.item.cableCode}
+          orderNumber={data.find(r => rowKey(r) === editorKey)?.item.orderNumber}
           lines={(colisMap[editorKey] ?? colisByRow[editorKey] ?? []).map(l => ({
             ...l,
             palette: l.palette ?? paletteForQty(editorKey, l.qtyPerColis),

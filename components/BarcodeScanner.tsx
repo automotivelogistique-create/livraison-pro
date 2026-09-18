@@ -96,7 +96,7 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({ onScan, disabled
               autoCapitalize="off"
               spellCheck={false}
               className="block w-full pl-12 pr-4 py-3 md:py-4 bg-slate-50 border-2 border-indigo-300 rounded-xl text-lg font-medium tracking-wide focus:ring-4 focus:ring-indigo-200 focus:border-indigo-600 focus:bg-white transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              placeholder={disabled ? "Veuillez sélectionner une palette..." : "Douchette: saisissez ici (CodeCable;Quantité;NuméroOrdre) ou scannez manuellement..."}
+              placeholder={disabled ? "Veuillez sélectionner une palette pour activer le scan." : "Douchette: saisissez ici (CodeCable;Quantité;NuméroOrdre) ou scannez manuellement..."}
               inputMode="text"
             />
           </div>
