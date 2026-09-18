@@ -2,6 +2,7 @@ import React, { useRef, useState, useEffect } from 'react';
 import * as XLSX from 'xlsx';
 import { X, Plus, Upload, Users, Pencil, Trash2 } from 'lucide-react';
 import { Client } from '../types';
+import { useAlertDialog } from './AlertDialog';
 
 interface ClientWindowProps {
   clients: Client[];
@@ -34,6 +35,7 @@ const parseClientLine = (raw: string, id: string): Client | null => {
 };
 
 export const ClientWindow: React.FC<ClientWindowProps> = ({ clients, onAdd, onImport, onUpdate, onDelete, canEdit = true, canDelete = true, onClose }) => {
+  const { showAlert } = useAlertDialog();
   const [name, setName] = useState('');
   const [address, setAddress] = useState('');
   const [city, setCity] = useState('');
@@ -76,7 +78,7 @@ export const ClientWindow: React.FC<ClientWindowProps> = ({ clients, onAdd, onIm
 
   const handleAdd = () => {
     if (!name.trim()) {
-      alert('Le nom du client est obligatoire.');
+      showAlert('Le nom du client est obligatoire.');
       return;
     }
     if (editingId) {
@@ -102,19 +104,27 @@ export const ClientWindow: React.FC<ClientWindowProps> = ({ clients, onAdd, onIm
   };
 
   const handleDelete = (client: Client) => {
-    if (!confirm(`Supprimer le client ${client.name} ?`)) return;
-    onDelete?.(client.id);
+    showAlert(
+      `Supprimer le client ${client.name} ?`,
+      {
+        type: 'warning',
+        actions: [
+          { label: 'Annuler', style: 'secondary', action: () => {} },
+          { label: 'Supprimer', style: 'primary', action: () => onDelete?.(client.id) },
+        ],
+      }
+    );
   };
 
   const handleQuickAdd = () => {
     const trimmed = quickAdd.trim();
     if (!trimmed) {
-      alert('Collez une ligne au format: Nom; Adresse; Ville; Téléphone; Email');
+      showAlert('Collez une ligne au format: Nom; Adresse; Ville; Téléphone; Email');
       return;
     }
     const client = parseClientLine(trimmed, `CLI-${Date.now()}`);
     if (!client) {
-      alert('Ligne invalide. Format attendu: Nom; Adresse; Ville; Téléphone; Email');
+      showAlert('Ligne invalide. Format attendu: Nom; Adresse; Ville; Téléphone; Email');
       return;
     }
     onAdd(client);
@@ -152,7 +162,7 @@ export const ClientWindow: React.FC<ClientWindowProps> = ({ clients, onAdd, onIm
       if (imported.length > 0) {
         onImport(imported);
       } else {
-        alert(`Aucune ligne valide importée. ${FORMAT_HINT}`);
+        showAlert(`Aucune ligne valide importée. ${FORMAT_HINT}`);
       }
     };
     reader.readAsBinaryString(file);

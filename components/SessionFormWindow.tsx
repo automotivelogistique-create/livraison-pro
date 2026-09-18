@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { X, Save, Plus, Building2, CalendarDays, FileText, Users, User, Boxes, Trash2 } from 'lucide-react';
 import { Client, Expediteur, DeliverySession, InvoiceItem } from '../types';
 import { ImportInvoice } from './ImportInvoice';
+import { useAlertDialog } from './AlertDialog';
 
 export interface SessionFormData {
   client: string;
@@ -24,6 +25,7 @@ interface SessionFormWindowProps {
 const today = () => new Date().toISOString().slice(0, 10);
 
 export const SessionFormWindow: React.FC<SessionFormWindowProps> = ({ clients, expediteurs, initial, onSave, onClose }) => {
+  const { showAlert } = useAlertDialog();
   const [client, setClient] = useState(initial?.client || clients[0]?.name || '');
   const [date, setDate] = useState(initial?.date || today());
   const [expediteurId, setExpediteurId] = useState(initial?.expediteurId || expediteurs[0]?.id || '');
@@ -54,7 +56,7 @@ export const SessionFormWindow: React.FC<SessionFormWindowProps> = ({ clients, e
   const handleManualAdd = () => {
     const qty = parseInt(manualQty, 10);
     if (!manualCode.trim() || isNaN(qty) || qty <= 0) {
-      alert('Code câble et quantité (entière positive) obligatoires.');
+      showAlert('Code câble et quantité (entière positive) obligatoires.');
       return;
     }
     setInvoiceItems(prev => [
@@ -77,11 +79,11 @@ export const SessionFormWindow: React.FC<SessionFormWindowProps> = ({ clients, e
 
   const handleSave = () => {
     if (!client.trim()) {
-      alert('Veuillez choisir un client.');
+      showAlert('Veuillez choisir un client.');
       return;
     }
     if (!date) {
-      alert('Veuillez choisir une date de livraison.');
+      showAlert('Veuillez choisir une date de livraison.');
       return;
     }
     onSave({

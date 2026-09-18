@@ -19,9 +19,11 @@ import { ArticleWindow } from './ArticleWindow';
 import { ClientWindow } from './ClientWindow';
 import { ExpediteurWindow } from './ExpediteurWindow';
 import { SettingsWindow } from './SettingsWindow';
+import { useAlertDialog } from './AlertDialog';
 import { InvoiceItem, ScannedItem, ReconciliationStatus, DeliverySession, Article, Client, Expediteur, ColisGroupLine } from '../types';
 import { getSessionStatus, SESSION_STATUS_META } from '../services/deliverySessions';
 import { computeColisGroups } from '../services/colis';
+import { parseBarcodeString } from '../services/utils/parseBarcode';
 import { useAuth } from '../services/AuthContext';
 import { useSync } from '../services/SyncContext';
 import { can } from '../services/permissions';
@@ -40,6 +42,7 @@ export const SessionDetailPage: React.FC = () => {
   const navigate = useNavigate();
   const { user, logout: handleLogout } = useAuth();
   const sync = useSync();
+  const { showAlert } = useAlertDialog();
 
   // Identifiant client unique - initialisé via useEffect pour éviter la race condition
   const clientIdRef = useRef<string | null>(null);
@@ -89,7 +92,6 @@ export const SessionDetailPage: React.FC = () => {
   // Refs
   const adminMenuRef = useRef<HTMLDivElement>(null);
   const viewDirtyRef = useRef(false);
-  const lastScanPerLabelRef = useRef<Map<string, number>>(new Map());
 
   // Set push context on mount / when sync settings change
   useEffect(() => {
@@ -107,7 +109,7 @@ export const SessionDetailPage: React.FC = () => {
         setInvoiceItems(session.invoiceItems || []);
         setScannedItems(session.scannedItems || []);
         setColisMap(session.colis || {});
-        setCurrentPalette(ALL_PALETTES);
+        setCurrentPalette(session.paletteId || ALL_PALETTES);
         setView('SESSION');
       } else {
         navigate('/sessions');
@@ -152,7 +154,7 @@ export const SessionDetailPage: React.FC = () => {
       setInvoiceItems(session.invoiceItems || []);
       setScannedItems(session.scannedItems || []);
       setColisMap(session.colis || {});
-      setCurrentPalette(ALL_PALETTES);
+      setCurrentPalette(session.paletteId || ALL_PALETTES);
       setView('SESSION');
     }
   }, [sessions, setActiveSessionId, setInvoiceItems, setScannedItems, setColisMap]);
@@ -197,46 +199,28 @@ export const SessionDetailPage: React.FC = () => {
     if (isClosed) return;
 
     const now = Date.now();
-    const clean = barcodeString.replace(/[\r\n\t]+/g, '').trim();
-    const parts = clean.split(/;\s*/);
-    let scannedCableCode = '', scannedQuantity = 0, scannedOrderNumber = '', isValidFormat = false;
-
-    if (parts.length >= 3 && parts[0].trim() && parts[1].trim()) {
-      scannedCableCode = parts[0].trim();
-      scannedQuantity = parseInt(parts[1].trim().replace(/[^0-9]/g, '')) || 0;
-      scannedOrderNumber = parts[2]?.trim() || '';
-      isValidFormat = true;
-    } else if (parts.length === 2 && parts[0].trim() && parts[1].trim()) {
-      scannedCableCode = parts[0].trim();
-      scannedQuantity = parseInt(parts[1].trim().replace(/[^0-9]/g, '')) || 0;
-      scannedOrderNumber = '';
-      isValidFormat = true;
-    } else if (parts.length === 1 && parts[0].trim()) {
-      scannedCableCode = parts[0].trim();
-      scannedQuantity = 1;
-      scannedOrderNumber = '';
-      isValidFormat = true;
-    }
+    const parsed = parseBarcodeString(barcodeString);
+    const scannedCableCode = parsed.cableCode;
+    const scannedQuantity = parsed.quantity;
+    const scannedOrderNumber = parsed.orderNumber;
+    const isValidFormat = parsed.isValidFormat;
 
     if (!isValidFormat) {
-      alert("Format de code barre invalide. Attendu: CodeCable;Quantité;NuméroOrdre");
+      showAlert("Format de code barre invalide. Attendu: CodeCable;Quantité;NuméroOrdre");
       return;
     }
 
     const labelKey = scannedCableCode + '|' + scannedOrderNumber;
-    const lastTime = lastScanPerLabelRef.current.get(labelKey) || 0;
-    if (now - lastTime < 3000) return; // Debounce 3s par étiquette
-    lastScanPerLabelRef.current.set(labelKey, now);
 
     if (!currentPalette || currentPalette === ALL_PALETTES) {
-      alert('Veuillez sélectionner une palette avant de scanner.');
+      showAlert('Veuillez sélectionner une palette avant de scanner.');
       return;
     }
     viewDirtyRef.current = true;
 
     const newItem: ScannedItem = {
       id: nextScanId(),
-      originalBarcode: clean,
+      originalBarcode: barcodeString,
       cableCode: scannedCableCode,
       quantity: scannedQuantity,
       orderNumber: scannedOrderNumber,
@@ -586,7 +570,7 @@ export const SessionDetailPage: React.FC = () => {
   // Handle print palette
   const handlePrintPalette = async () => {
     if (!currentPalette || currentPalette === ALL_PALETTES) {
-      alert('Saisissez d\'abord un numéro de palette (autre que « Tous »).');
+      showAlert('Saisissez d\'abord un numéro de palette (autre que « Tous »).');
       return;
     }
     setPrintPalette(currentPalette);
@@ -609,7 +593,7 @@ export const SessionDetailPage: React.FC = () => {
         const html = `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Liste de colisage ${currentPalette}</title><style>${css}</style></head><body>${area.outerHTML}</body></html>`;
         await CapPrinter.printHtml({ name: `Liste de colisage ${currentPalette}`, html });
       } catch (err) {
-        alert('Impression impossible : ' + (err instanceof Error ? err.message : String(err)));
+        showAlert('Impression impossible : ' + (err instanceof Error ? err.message : String(err)));
       }
     } else {
       window.print();

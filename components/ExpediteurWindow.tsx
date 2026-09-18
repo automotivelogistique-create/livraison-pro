@@ -2,6 +2,7 @@ import React, { useRef, useState, useEffect } from 'react';
 import * as XLSX from 'xlsx';
 import { X, Plus, Upload, Building2, Pencil, Trash2 } from 'lucide-react';
 import { Expediteur } from '../types';
+import { useAlertDialog } from './AlertDialog';
 
 interface ExpediteurWindowProps {
   expediteurs: Expediteur[];
@@ -15,6 +16,7 @@ interface ExpediteurWindowProps {
 }
 
 export const ExpediteurWindow: React.FC<ExpediteurWindowProps> = ({ expediteurs, onAdd, onImport, onUpdate, onDelete, canEdit = true, canDelete = true, onClose }) => {
+  const { showAlert } = useAlertDialog();
   const [name, setName] = useState('');
   const [address, setAddress] = useState('');
   const [city, setCity] = useState('');
@@ -56,7 +58,7 @@ export const ExpediteurWindow: React.FC<ExpediteurWindowProps> = ({ expediteurs,
 
   const handleAdd = () => {
     if (!name.trim()) {
-      alert('Le nom de l\'expéditeur est obligatoire.');
+      showAlert('Le nom de l\'expéditeur est obligatoire.');
       return;
     }
     if (editingId) {
@@ -82,8 +84,16 @@ export const ExpediteurWindow: React.FC<ExpediteurWindowProps> = ({ expediteurs,
   };
 
   const handleDelete = (expediteur: Expediteur) => {
-    if (!confirm(`Supprimer l'expéditeur ${expediteur.name} ?`)) return;
-    onDelete?.(expediteur.id);
+    showAlert(
+      `Supprimer l'expéditeur ${expediteur.name} ?`,
+      {
+        type: 'warning',
+        actions: [
+          { label: 'Annuler', style: 'secondary', action: () => {} },
+          { label: 'Supprimer', style: 'primary', action: () => onDelete?.(expediteur.id) },
+        ],
+      }
+    );
   };
 
   const handleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -117,7 +127,7 @@ export const ExpediteurWindow: React.FC<ExpediteurWindowProps> = ({ expediteurs,
       if (imported.length > 0) {
         onImport(imported);
       } else {
-        alert('Aucune ligne valide importée. Format attendu: Nom; Adresse; Ville; Téléphone; Email');
+        showAlert('Aucune ligne valide importée. Format attendu: Nom; Adresse; Ville; Téléphone; Email');
       }
     };
     reader.readAsBinaryString(file);

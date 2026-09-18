@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { ArrowLeft, Plus, Trash2, User as UserIcon, Wifi, WifiOff, KeyRound, HelpCircle, Zap, Building2 } from 'lucide-react';
+import { useAlertDialog } from './AlertDialog';
 import {
   getUsers,
   addUser,
@@ -29,6 +30,7 @@ export function SettingsWindow({
   onPullNow,
   onClose,
 }: Props) {
+  const { showAlert } = useAlertDialog();
   // --- Section Entreprise ---
   const [companyName, setCompanyNameState] = useState(getCompanyName());
   const [companySaved, setCompanySaved] = useState(false);
@@ -86,10 +88,20 @@ export function SettingsWindow({
   };
 
   const handleDelete = (id: string) => {
-    if (!confirm('Supprimer ce compte ?')) return;
-    const res = deleteUser(id);
-    if (!res.ok) alert(res.error);
-    refreshUsers();
+    showAlert(
+      'Supprimer ce compte ?',
+      {
+        type: 'warning',
+        actions: [
+          { label: 'Annuler', style: 'secondary', action: () => {} },
+          { label: 'Supprimer', style: 'primary', action: () => {
+            const res = deleteUser(id);
+            if (!res.ok) showAlert(res.error);
+            refreshUsers();
+          }},
+        ],
+      }
+    );
   };
 
   const handleResetPwd = (id: string) => {

@@ -34,6 +34,7 @@ const triggerScanFeedback = async () => {
 };
 
 import { BarcodeScanner } from './components/BarcodeScanner';
+import { useAlertDialog } from './components/AlertDialog';
 import { ReconciliationTable } from './components/ReconciliationTable';
 import { ManualAddModal } from './components/ManualAddModal';
 import { HistoryModal } from './components/HistoryModal';
@@ -48,6 +49,7 @@ import { loadArticles, saveArticles, getArticleByCode } from './services/article
 import { loadClients, saveClients } from './services/clients';
 import { loadExpediteurs, saveExpediteurs } from './services/expediteurs';
 import { computeColisGroups } from './services/colis';
+import { parseBarcodeString } from './services/utils/parseBarcode';
 import { QuickSyncModal } from './components/QuickSyncModal';
 import {
   getServerUrl,
@@ -203,6 +205,7 @@ function App() {
     ensureDefaultAdmin();
     return getCurrentUser();
   });
+  const { showAlert } = useAlertDialog();
 const [showSettings, setShowSettings] = useState<boolean>(false);
   const [showAdminMenu, setShowAdminMenu] = useState<boolean>(false);
   const [showActionMenu, setShowActionMenu] = useState<boolean>(false);
@@ -480,7 +483,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
         setInvoiceItems(session.invoiceItems || []);
         setScannedItems(session.scannedItems || []);
         setColisMap(session.colis || {});
-        setCurrentPalette(ALL_PALETTES);
+        setCurrentPalette(session.paletteId || ALL_PALETTES);
         setView('SESSION');
       } else {
         // Session ID exists but not found in local sessions - clear it
@@ -564,7 +567,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
       saveSessions(next);
       return next;
     });
-    setCurrentPalette(ALL_PALETTES);
+    
     const cur = sessions.find(s => s.id === id);
     if (cur) {
       const updated = {
@@ -587,7 +590,6 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
       if (updated) schedulePush('session', updated);
       return next;
     });
-    setCurrentPalette(ALL_PALETTES);
   };
 
   const isClosed = !!activeSession?.closed;
@@ -690,93 +692,77 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
   }, [scannedItems]);
 
   // -- LOGIC: Colis de la palette à imprimer (scannés + modifications manuelles synchronisées) --
-  // Une LIGNE PAR COLIS : chaque étiquette scannée (même code/quantité/ordre identiques sur
-  // la même palette) et chaque colis saisi manuellement apparaît individuellement.
+  // Regroupe les lignes de même article, même N° d'ordre et même quantité par colis.
+  // Chaque groupe produit une seule ligne agrégée:
+  //  - nbColis = nombre de colis accumulés
+  //  - qtyPerColis = quantité unitaire par colis
+  //  - totalQty = nbColis × qtyPerColis
   // Tous les types de codes sont conservés tels quels (aucune conversion) :
   //  - codes présents dans le catalogue articles : désignation + poids
-  //  - codes non référencés (article non étiqueté / code d'un autre type) : affichés quand même, poids 'à'
+  //  - codes non référencés (article non étiqueté / code d'un autre type) : affichés quand même, poids '-'
   // Les lignes de colisage manuelles sont prises en compte dans tous les états :
   //  - sans palette : appliquées à toutes les palettes (anciennes saisies)
   //  - avec palette : appliquées uniquement à la palette imprimée
   //  - ajoutées pour un code/ordre sans étiquette scannée dans la palette : ajoutées quand même
-  const colisDetailForPalette = useCallback((paletteId: string): { cableCode: string; orderNumber: string; qty: number }[] => {
+  const colisDetailForPalette = useCallback((paletteId: string): { cableCode: string; orderNumber: string; qtyPerColis: number; nbColis: number; totalQty: number }[] => {
     const base = scannedItems.filter(s => s.paletteId === paletteId);
     const manualByKey = new Map<string, ColisGroupLine[]>();
     Object.entries(colisMap).forEach(([key, lines]: [string, ColisGroupLine[]]) => {
       const applicable = lines.filter(l => !l.palette || l.palette === paletteId);
       if (applicable.length > 0) manualByKey.set(key, applicable);
     });
-    const rows: { cableCode: string; orderNumber: string; qty: number }[] = [];
-    // 1) étiquettes scannées non remplacées par une ligne manuelle : une ligne par colis
+
+    // Collecte préalable des lignes scannées non remplacées par une saisie manuelle
+    const scannedRows: { cableCode: string; orderNumber: string; qtyPerColis: number }[] = [];
     base.forEach(s => {
       const key = `${s.cableCode}-${s.orderNumber}`;
       if (manualByKey.has(key)) return;
-      rows.push({ cableCode: s.cableCode, orderNumber: s.orderNumber, qty: s.quantity });
+      scannedRows.push({ cableCode: s.cableCode, orderNumber: s.orderNumber, qtyPerColis: s.quantity });
     });
-    // 2) Lignes manuelles (remplacées ou ajoutées) : une ligne par colis déclaré
+
+    // Collecte des lignes manuelles (remplacées ou ajoutées) : une entrée par colis déclaré
+    const manualRows: { cableCode: string; orderNumber: string; qtyPerColis: number }[] = [];
     manualByKey.forEach((lines, key) => {
       const idx = key.indexOf('-');
       if (idx <= 0) return;
       const cableCode = key.slice(0, idx);
       const orderNumber = key.slice(idx + 1);
       lines.forEach(l => {
-        for (let i = 0; i < l.nbColis; i++) {
-          rows.push({ cableCode, orderNumber, qty: l.qtyPerColis });
-        }
+        manualRows.push({ cableCode, orderNumber, qtyPerColis: l.qtyPerColis });
       });
     });
-    return rows;
+
+    // Agrégation: regrouper par cableCode + orderNumber + qtyPerColis
+    const allRows = [...scannedRows, ...manualRows];
+    const groupMap = new Map<string, { cableCode: string; orderNumber: string; qtyPerColis: number; nbColis: number }>();
+    allRows.forEach(r => {
+      const groupKey = `${r.cableCode}|${r.orderNumber}|${r.qtyPerColis}`;
+      const existing = groupMap.get(groupKey);
+      if (existing) {
+        existing.nbColis += 1;
+      } else {
+        groupMap.set(groupKey, { cableCode: r.cableCode, orderNumber: r.orderNumber, qtyPerColis: r.qtyPerColis, nbColis: 1 });
+      }
+    });
+
+    return Array.from(groupMap.values()).map(g => ({
+      cableCode: g.cableCode,
+      orderNumber: g.orderNumber,
+      qtyPerColis: g.qtyPerColis,
+      nbColis: g.nbColis,
+      totalQty: g.nbColis * g.qtyPerColis,
+    }));
   }, [scannedItems, colisMap]);
 
-  // -- HANDLERS --
-  // état pour la logique d'étiquettes similaires
-  const [similarScanState, setSimilarScanState] = useState<{
-    active: boolean;
-    cableCode: string;
-    orderNumber: string;
-    quantity: number;
-    confirmed: boolean; // true = utilisateur a confirmé "oui, ajouter similaire"
-    lastScanTime: number;
-  }>({
-    active: false,
-    cableCode: '',
-    orderNumber: '',
-    quantity: 0,
-    confirmed: false,
-    lastScanTime: 0,
-  });
-
-  // Debounce 3 secondes PAR ÉTIQUETTE (même cableCode + orderNumber)
-  // étiquette différente = scan immédiat ; même étiquette = attendre 3s
-  const lastScanPerLabelRef = useRef<Map<string, number>>(new Map());
-
+  // -- HANDLERS --  // Debounce 3 secondes PAR ÉTIQUETTE (même cableCode + orderNumber)
   const handleScan = useCallback((barcodeString: string) => {
     if (isClosed) return;
-    
-    // Parse early to get label key for debounce
-    // (format attendu: CodeCable;Quantité;NuméroOrdre)
-    const cleanForKey = barcodeString.replace(/[\r\n\t]+/g, '').trim();
-    const partsForKey = cleanForKey.split(/;\s*/);
-    let labelKey = '';
-    if (partsForKey.length >= 2 && partsForKey[0].trim()) {
-      labelKey = partsForKey[0].trim() + '|' + (partsForKey[2]?.trim() || '');
-    } else if (partsForKey.length === 1 && partsForKey[0].trim()) {
-      labelKey = partsForKey[0].trim() + '|';
-    }
-    
-    // Debounce 3 secondes PAR ÉTIQUETTE
+
     const now = Date.now();
-    if (labelKey) {
-      const lastTime = lastScanPerLabelRef.current.get(labelKey) || 0;
-      if (now - lastTime < 3000) {
-        return; // Ignore scan même étiquette < 3s
-      }
-      lastScanPerLabelRef.current.set(labelKey, now);
-    }
 
     // Bloquer si palette = "TOUTES" ou vide
     if (!currentPalette || currentPalette === ALL_PALETTES) {
-      alert('Veuillez sélectionner une palette avant de scanner.');
+      showAlert('Veuillez sélectionner une palette avant de scanner.');
       return;
     }
     viewDirtyRef.current = true;
@@ -784,12 +770,12 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     // Special case handling: if barcode contains "msamtphone" or "douchiette android"
     const lowerBarcode = barcodeString.toLowerCase();
     if (lowerBarcode.includes('msamtphone') || lowerBarcode.includes('douchiette android')) {
-      // Extract parts for the special invoice model
-      // NEW FORMAT: cable;qty;order  (le « ; » est le SEUL séparateur) 
-      const parts = barcodeString.split(';');
-      const cable = parts[0] ? parts[0].trim() : '';
-      const qtyRaw = parts.length >= 2 ? parts[1].trim().replace(/[^0-9]/g, '') : '';
-      const order = parts.length >= 3 ? parts[2].trim() : '';
+     // Extract parts for the special invoice model
+     // NEW FORMAT: cable;qty;order  (le « ; » est le SEUL séparateur)
+     const specialParse = parseBarcodeString(barcodeString);
+     const cable = specialParse.cableCode;
+     const order = specialParse.orderNumber;
+     const qtyRaw = specialParse.quantity.toString();
       const specialItem: InvoiceItem = {
         id: `special-${cable}-${order}`,
         cableCode: cable,
@@ -798,7 +784,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
       };
       setInvoiceItems(prev => [...prev, specialItem]);
       // Also add a ScannedItem entry if needed for tracking
-      if (parts.length >= 2) {
+      if (specialParse.isValidFormat) {
         const quantity = parseInt(qtyRaw) || 0;
         const newItem: ScannedItem = {
           id: nextScanId(),
@@ -819,109 +805,32 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
       }
       // Feedback haptique + sonore (scan autorisé et stocké)
       triggerScanFeedback();
-      // Reset similar scan state on special format
-      setSimilarScanState({ active: false, cableCode: '', orderNumber: '', quantity: 0, confirmed: false, lastScanTime: now });
       return;
     }
 
     // Normal processing
     // NOUVEAU FORMAT: CodeCable;Quantité;NuméroOrdre
     // (quantité en 2e position, numéro d'ordre en 3e)
-    // Tolérance: on nettoie le code (retours ligne, espaces, caractères non imprimables)
-    const clean = barcodeString.replace(/[\r\n\t]+/g, '').trim();
-    // Séparateurs possibles: « ; » UNIQUEMENT.
-    // À ne PAS le tiret "-" ni la virgule, ni le pipe "|" : les codes câbles réels
-    // contiennent des caractères spéciaux (ex. "*7283_5922-1") qui doivent être conservés
-    // intact dans le champ code. Seul « ; » sépare code, quantité et numéro d'ordre.
-    const parts = clean.split(/;\s*/);
+    // Utilise le parseur partagé: seul « ; » sépare code, quantité et numéro d'ordre.
+    // Les caractères spéciaux (-, /, ., _, *, etc.) dans le code câble sont conservés.
+    const parsed = parseBarcodeString(barcodeString);
 
     // Extraire les infos du scan actuel
-    let scannedCableCode = '';
-    let scannedOrderNumber = '';
-    let scannedQuantity = 0;
-    let isValidFormat = false;
-
-    if (parts.length >= 3 && parts[0].trim() && parts[1].trim()) {
-      scannedCableCode = parts[0].trim();
-      scannedQuantity = parseInt(parts[1].trim().replace(/[^0-9]/g, '')) || 0;
-      scannedOrderNumber = parts[2].trim();
-      isValidFormat = true;
-    } else if (parts.length === 2 && parts[0].trim() && parts[1].trim()) {
-      scannedCableCode = parts[0].trim();
-      scannedQuantity = parseInt(parts[1].trim().replace(/[^0-9]/g, '')) || 0;
-      scannedOrderNumber = '';
-      isValidFormat = true;
-    } else if (parts.length === 1 && parts[0].trim()) {
-      scannedCableCode = parts[0].trim();
-      scannedQuantity = 1;
-      scannedOrderNumber = '';
-      isValidFormat = true;
-    }
+    const scannedCableCode = parsed.cableCode;
+    const scannedOrderNumber = parsed.orderNumber;
+    const scannedQuantity = parsed.quantity;
+    const isValidFormat = parsed.isValidFormat;
 
     if (!isValidFormat) {
-      alert("Format de code barre invalide. Attendu: CodeCable;Quantité;NuméroOrdre");
+      showAlert("Format de code barre invalide. Attendu: CodeCable;Quantité;NuméroOrdre");
       return;
     }
 
-    // LOGIQUE ÉTIQUETTES SIMILAIRES
-    // Même étiquette = même cableCode + même orderNumber
-    const isSameLabel = similarScanState.active && 
-      similarScanState.cableCode === scannedCableCode && 
-      similarScanState.orderNumber === scannedOrderNumber;
-
-    const isDifferentLabel = similarScanState.active && 
-      (similarScanState.cableCode !== scannedCableCode || similarScanState.orderNumber !== scannedOrderNumber);
-
-    // Si étiquette DIFFÉRENTE scannée -> RÉINITIALISER l'état similaire
-    if (isDifferentLabel) {
-      setSimilarScanState({ 
-        active: true, 
-        cableCode: scannedCableCode, 
-        orderNumber: scannedOrderNumber, 
-        quantity: scannedQuantity, 
-        confirmed: false, 
-        lastScanTime: now 
-      });
-      // Continue to add this different label normally
-    }
-
-    // Si MÊME étiquette et pas encore confirmé -> demander confirmation
-    if (isSameLabel && !similarScanState.confirmed) {
-      const confirmAdd = window.confirm(
-        `étiquette identique détectée (${scannedCableCode}${scannedOrderNumber ? ';'+scannedOrderNumber : ''}).\n` +
-        `Voulez-vous ajouter automatiquement les étiquettes similaires suivantes ?`
-      );
-      if (confirmAdd) {
-        setSimilarScanState(prev => ({ ...prev, confirmed: true }));
-        // Continue to add this scan
-      } else {
-        // User said no -> reset similar state, don't add this scan
-        setSimilarScanState({ active: false, cableCode: '', orderNumber: '', quantity: 0, confirmed: false, lastScanTime: now });
-        return;
-      }
-    }
-
-    // Si MÊME étiquette et confirmé -> ajouter SANS demander (mode similaire actif)
-    if (isSameLabel && similarScanState.confirmed) {
-      // Add automatically without prompt
-    }
-
-    // Si NOUVELLE étiquette (pas d'état actif ou reset) -> démarrer nouvel état
-    if (!similarScanState.active || isDifferentLabel) {
-      setSimilarScanState({ 
-        active: true, 
-        cableCode: scannedCableCode, 
-        orderNumber: scannedOrderNumber, 
-        quantity: scannedQuantity, 
-        confirmed: false, 
-        lastScanTime: now 
-      });
-    }
-
+    // Mode rafale: aucun debounce, aucune confirmation — ajout immédiat
     // Ajouter le scan
     const newItem: ScannedItem = {
       id: nextScanId(),
-      originalBarcode: clean,
+      originalBarcode: barcodeString,
       cableCode: scannedCableCode,
       quantity: scannedQuantity,
       orderNumber: scannedOrderNumber,
@@ -953,7 +862,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
       }).catch(() => {}); // Silent fail, SSE recevra la mise à jour
     }
 
-  }, [currentPalette, activeSessionId, isClosed, serverUrl, syncEnabled, similarScanState]);
+  }, [currentPalette, activeSessionId, isClosed, serverUrl, syncEnabled]);
 
   // Supprimer un scan de l'historique (et synchroniser)
   const handleDeleteScan = useCallback((scanId: string) => {
@@ -1331,7 +1240,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
 
 const handlePrintPalette = async () => {
     if (!currentPalette || currentPalette === ALL_PALETTES) {
-      alert('Saisissez d\'abord un numéro de palette (autre que « Tous »).');
+      showAlert('Saisissez d\'abord un numéro de palette (autre que « Tous »).');
       return;
     }
     setPrintPalette(currentPalette);
@@ -1354,7 +1263,7 @@ const handlePrintPalette = async () => {
         const html = `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Liste de colisage ${currentPalette}</title><style>${css}</style></head><body>${area.outerHTML}</body></html>`;
         await CapPrinter.printHtml({ name: `Liste de colisage ${currentPalette}`, html });
       } catch (err) {
-        alert('Impression impossible : ' + (err instanceof Error ? err.message : String(err)));
+        showAlert('Impression impossible : ' + (err instanceof Error ? err.message : String(err)));
       }
     } else {
       window.print();
@@ -1367,7 +1276,7 @@ const handlePrintPalette = async () => {
     setInvoiceItems(session.invoiceItems);
     setScannedItems(session.scannedItems);
     setColisMap(session.colis || {});
-    setCurrentPalette(ALL_PALETTES);
+    setCurrentPalette(session.paletteId || ALL_PALETTES);
     setView('SESSION');
   };
 
@@ -1444,19 +1353,26 @@ const handlePrintPalette = async () => {
         setView('SESSION');
       } else {
         goSessions();
-        alert('Ouvrez une session de livraison pour scanner (aucune session avec activité de scan).');
+        showAlert('Ouvrez une session de livraison pour scanner (aucune session avec activité de scan).');
       }
     }
   };
 
   const handleLockSession = () => {
     if (view !== 'SESSION' || !activeSession) {
-      alert('Ouvrez d\'abord une session pour la clôturer.');
+      showAlert('Ouvrez d\'abord une session pour la clôturer.');
       return;
     }
-    if (confirm(`Clôturer la session de livraison de ${activeSession.client} ?`)) {
-      handleCloseSession(activeSession.id);
-    }
+    showAlert(
+      `Clôturer la session de livraison de ${activeSession.client} ?`,
+      {
+        type: 'warning',
+        actions: [
+          { label: 'Annuler', style: 'secondary', action: () => {} },
+          { label: 'Clôturer', style: 'primary', action: () => handleCloseSession(activeSession.id) },
+        ],
+      }
+    );
   };
 
   if (!currentUser) {
@@ -1491,9 +1407,9 @@ const handlePrintPalette = async () => {
               const remote = await pullState(serverUrl);
               if (remote) {
                 applyRemoteState(remote);
-                alert('Données tirées du serveur');
+                showAlert('Données tirées du serveur', { type: 'info' });
               } else {
-                alert('Impossible de joindre le serveur');
+                showAlert('Impossible de joindre le serveur', { type: 'warning' });
               }
             }}
             onClose={() => setShowSettings(false)}
@@ -1594,9 +1510,9 @@ const sessionListView = (
               const remote = await pullState(serverUrl);
               if (remote) {
                 applyRemoteState(remote);
-                alert('Données tirées du serveur');
+                showAlert('Données tirées du serveur', { type: 'info' });
               } else {
-                alert('Impossible de joindre le serveur');
+                showAlert('Impossible de joindre le serveur', { type: 'warning' });
               }
             }}
             onClose={() => setShowSettings(false)}
@@ -1674,14 +1590,19 @@ const sessionListView = (
             else if (nav === 'DASHBOARD') goHome();
             else if (nav === 'PARAMETRES') setShowSettings(true);
             else if (nav === 'INVENTORY') setShowArticles(true);
-            else if (nav === 'REPORTS') alert('Module Rapports à bientôt disponible.');
+            else if (nav === 'REPORTS') showAlert('Module Rapports à bientôt disponible.');
           }}
-          onNewScan={() => {
+           onNewScan={() => {
             if (activeSessionId) {
               setView('SESSION');
-              const count = activeSession?.paletteCount || Math.max(1, distinctPalettes);
-              const list = Array.from({ length: count }, (_, i) => `PAL-${String(i + 1).padStart(3, '0')}`);
-              setCurrentPalette(list[0] || 'TOUTES');
+              // Conserver la palette active; sinon restaurer celle de la session
+              if (activeSession?.paletteId) {
+                setCurrentPalette(activeSession.paletteId);
+              } else if (!currentPalette || currentPalette === ALL_PALETTES) {
+                const count = activeSession?.paletteCount || Math.max(1, distinctPalettes);
+                const list = Array.from({ length: count }, (_, i) => `PAL-${String(i + 1).padStart(3, '0')}`);
+                setCurrentPalette(list[0] || 'TOUTES');
+              }
             } else {
               setView('SESSION_LIST');
               setNewSessionSignal(n => n + 1);
@@ -1762,9 +1683,9 @@ const sessionListView = (
               const remote = await pullState(serverUrl);
               if (remote) {
                 applyRemoteState(remote);
-                alert('Données tirées du serveur');
+                showAlert('Données tirées du serveur', { type: 'info' });
               } else {
-                alert('Impossible de joindre le serveur');
+                showAlert('Impossible de joindre le serveur', { type: 'warning' });
               }
             }}
             onClose={() => setShowSettings(false)}
@@ -2169,9 +2090,9 @@ const sessionListView = (
             const remote = await pullState(serverUrl);
             if (remote) {
               applyRemoteState(remote);
-              alert('Données tirées du serveur');
+              showAlert('Données tirées du serveur', { type: 'info' });
             } else {
-              alert('Impossible de joindre le serveur');
+              showAlert('Impossible de joindre le serveur', { type: 'warning' });
             }
           }}
           onClose={() => setShowSettings(false)}
@@ -2260,133 +2181,127 @@ const sessionListView = (
 
       {/* Zone d'impression palette - format « Liste de colisage » joint */}
       {printPalette && (() => {
-        const rows = colisDetailForPalette(printPalette);
-        const totColis = rows.length;
-        const totQty = rows.reduce((a, r) => a + r.qty, 0);
-        const totPoids = rows.reduce((a, r) => {
-          const article = getArticleByCode(articles, r.cableCode);
-          return a + (article ? article.weight * r.qty : 0);
-        }, 0);
-        const perCodeCounter = new Map<string, number>();
-        const destinataire = clients.find(c => c.name === activeSession?.client);
-        const expediteur = expediteurs.find(exp => exp.id === (activeSession?.expediteurId || selectedExpediteurId)) || expediteurs[0];
-        const sender = expediteur
-          ? [expediteur.name, expediteur.address, expediteur.city, expediteur.phone ? `TEL: ${expediteur.phone}` : ''].filter(Boolean).join(' - ')
-          : 'N/A';
-        const printPrepareBy = activeSession?.prepareBy || prepareBy;
-        const today = new Date().toLocaleDateString('fr-FR');
-        const th = 'border border-slate-400 px-2 py-1.5';
-        return (
-          <div id="print-area" className="hidden print:block">
-            <div className="p-8 text-slate-900">
-              <div className="flex justify-between items-start mb-4">
-                <h1 className="text-2xl font-bold tracking-wide">LISTE DE COLISAGE 1/1</h1>
-                <p className="text-sm">{today}</p>
-              </div>
+         const rows = colisDetailForPalette(printPalette);
+         const totColis = rows.reduce((a, r) => a + r.nbColis, 0);
+         const totQty = rows.reduce((a, r) => a + r.totalQty, 0);
+         const totPoids = rows.reduce((a, r) => {
+           const article = getArticleByCode(articles, r.cableCode);
+           return a + (article ? article.weight * r.totalQty : 0);
+         }, 0);
+         const destinataire = clients.find(c => c.name === activeSession?.client);
+         const expediteur = expediteurs.find(exp => exp.id === (activeSession?.expediteurId || selectedExpediteurId)) || expediteurs[0];
+         const sender = expediteur
+           ? [expediteur.name, expediteur.address, expediteur.city, expediteur.phone ? `TEL: ${expediteur.phone}` : ''].filter(Boolean).join(' - ')
+           : 'N/A';
+         const printPrepareBy = activeSession?.prepareBy || prepareBy;
+         const today = new Date().toLocaleDateString('fr-FR');
+         const th = 'border border-slate-400 px-2 py-1.5';
+         return (
+           <div id="print-area" className="hidden print:block">
+             <div className="p-8 text-slate-900">
+               <div className="text-center mb-6">
+                 <h1 className="text-3xl font-bold">PALETTE N° {printPalette}</h1>
+                 <p className="text-sm text-slate-500 mt-1">{today}</p>
+               </div>
 
-              <table className="w-full border-collapse mb-4 text-sm">
-                <tbody>
-                  <tr>
-                    <td className={`${th} w-1/2 align-top`}>
-                      <span className="font-bold uppercase">REFERENCE FACTURE:</span>&nbsp;
-                      <span className="font-medium">{activeSession?.invoiceNumber || 'à'}</span>
-                      <div className="mt-2">
-                        <span className="font-bold uppercase">DESTINATAIRE/DESTINATARIO</span>
-                        <div className="mt-1">
-                          <p className="font-semibold">{activeSession?.client || 'à'}</p>
-                          <p>{destinataire?.address || ''}</p>
-                          <p>{destinataire?.city || ''}</p>
-                          {destinataire?.phone && <p>{destinataire.phone}</p>}
-                        </div>
-                      </div>
-                    </td>
-                    <td className={`${th} w-1/2 align-top`}>
-                      <div className="flex justify-between">
-                        <span className="font-bold uppercase">PALETTE N°</span>
-                        <span className="font-bold">{printPalette}</span>
-                      </div>
-                      <div className="mt-2">
-                        <span className="font-bold uppercase">PRÉPARER PAR</span>
-                        <p className="mt-0.5 font-medium">{printPrepareBy || '⬦'}</p>
-                      </div>
-                      <div className="mt-2">
-                        <span className="font-bold uppercase">EXPÉDITEUR/METTENTE</span>
-                        <p className="mt-0.5">{sender}</p>
-                      </div>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
+               <table className="w-full border-collapse mb-4 text-sm">
+                 <tbody>
+                   <tr>
+                     <td className={`${th} w-1/2 align-top`}>
+                       <span className="font-bold uppercase">REFERENCE FACTURE:</span>&nbsp;
+                       <span className="font-medium">{activeSession?.invoiceNumber || 'à'}</span>
+                       <div className="mt-2">
+                         <span className="font-bold uppercase">DESTINATAIRE/DESTINATARIO</span>
+                         <div className="mt-1">
+                           <p className="font-semibold">{activeSession?.client || 'à'}</p>
+                           <p>{destinataire?.address || ''}</p>
+                           <p>{destinataire?.city || ''}</p>
+                           {destinataire?.phone && <p>{destinataire.phone}</p>}
+                         </div>
+                       </div>
+                     </td>
+                     <td className={`${th} w-1/2 align-top`}>
+                       <div>
+                         <span className="font-bold uppercase">PRÉPARER PAR</span>
+                         <p className="mt-0.5 font-medium">{printPrepareBy || '⬦'}</p>
+                       </div>
+                       <div className="mt-2">
+                         <span className="font-bold uppercase">EXPÉDITEUR/METTENTE</span>
+                         <p className="mt-0.5">{sender}</p>
+                       </div>
+                     </td>
+                   </tr>
+                 </tbody>
+               </table>
 
-              <table className="w-full border-collapse text-sm">
-                <thead>
-                  <tr className="bg-slate-100">
-                    <th className={`${th} text-left`}>
-                      <span className="block font-bold text-xs uppercase">Riferimento</span>
-                      <span className="block text-xs">Référence</span>
-                    </th>
-                    <th className={`${th} text-center`}>
-                      <span className="block font-bold text-xs uppercase">N° Collo</span>
-                      <span className="block text-xs">N° Colis</span>
-                    </th>
-                    <th className={`${th} text-center`}>
-                      <span className="block font-bold text-xs uppercase">Q.ta per collo</span>
-                      <span className="block text-xs">Qte.par colis</span>
-                    </th>
-                    <th className={`${th} text-center`}>
-                      <span className="block font-bold text-xs uppercase">Q.tà Total</span>
-                      <span className="block text-xs">Qte Total</span>
-                    </th>
-                    <th className={`${th} text-center`}>
-                      <span className="block font-bold text-xs uppercase">Numero Ordine</span>
-                      <span className="block text-xs">N° commande</span>
-                    </th>
-                    <th className={`${th} text-right`}>
-                      <span className="block font-bold text-xs uppercase">Peso</span>
-                      <span className="block text-xs">Poids</span>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((r, idx) => {
-                    const article = getArticleByCode(articles, r.cableCode);
-                    const poids = article ? article.weight * r.qty : null;
-                    const seq = (perCodeCounter.get(r.cableCode) || 0) + 1;
-                    perCodeCounter.set(r.cableCode, seq);
-                    return (
-                      <tr key={`${idx}-${r.cableCode}-${seq}`}>
-                        <td className={`${th} font-mono font-semibold`}>
-                          {r.cableCode}
-                          <span className="block text-[10px] font-normal text-slate-500">
-                            {article ? article.designation : 'Code non référencé'}
-                          </span>
-                        </td>
-                        <td className={`${th} text-center`}>{seq}</td>
-                        <td className={`${th} text-center`}>{r.qty}</td>
-                        <td className={`${th} text-center font-semibold`}>{r.qty}</td>
-                        <td className={`${th} text-center`}>{r.orderNumber}</td>
-                        <td className={`${th} text-right`}>{poids === null ? 'à' : poids.toLocaleString('fr-FR', { minimumFractionDigits: 3 })}</td>
-                      </tr>
-                    );
-                  })}
-                  <tr>
-                    <td className={`${th} text-right font-bold uppercase`} colSpan={2}>Totaux</td>
-                    <td className={`${th} text-center font-bold`}>{totColis}</td>
-                    <td className={`${th} text-center font-bold`}>{totQty}</td>
-                    <td className={`${th}`}></td>
-                    <td className={`${th} text-right font-bold`}>{totPoids.toLocaleString('fr-FR', { minimumFractionDigits: 3 })}</td>
-                  </tr>
-                </tbody>
-              </table>
+               <table className="w-full border-collapse text-sm">
+                 <thead>
+                   <tr className="bg-slate-100">
+                     <th className={`${th} text-left`}>
+                       <span className="block font-bold text-xs uppercase">Riferimento</span>
+                       <span className="block text-xs">Référence</span>
+                     </th>
+                     <th className={`${th} text-center`}>
+                       <span className="block font-bold text-xs uppercase">N° Colli</span>
+                       <span className="block text-xs">N° Colis</span>
+                     </th>
+                     <th className={`${th} text-center`}>
+                       <span className="block font-bold text-xs uppercase">Q.ta per collo</span>
+                       <span className="block text-xs">Qte.par colis</span>
+                     </th>
+                     <th className={`${th} text-center`}>
+                       <span className="block font-bold text-xs uppercase">Q.tà Total</span>
+                       <span className="block text-xs">Qte Total</span>
+                     </th>
+                     <th className={`${th} text-center`}>
+                       <span className="block font-bold text-xs uppercase">Numero Ordine</span>
+                       <span className="block text-xs">N° commande</span>
+                     </th>
+                     <th className={`${th} text-right`}>
+                       <span className="block font-bold text-xs uppercase">Peso</span>
+                       <span className="block text-xs">Poids</span>
+                     </th>
+                   </tr>
+                 </thead>
+                 <tbody>
+                   {rows.map((r, idx) => {
+                     const article = getArticleByCode(articles, r.cableCode);
+                     const poids = article ? article.weight * r.qtyPerColis : null;
+                     const poidsDisplay = (poids === null || poids === 0) ? '-' : poids.toLocaleString('fr-FR', { minimumFractionDigits: 3 });
+                     return (
+                       <tr key={`${idx}-${r.cableCode}-${r.orderNumber}`}>
+                         <td className={`${th} font-mono font-semibold`}>
+                           {r.cableCode}
+                           <span className="block text-[10px] font-normal text-slate-500">
+                             {article ? article.designation : 'Code non référencé'}
+                           </span>
+                         </td>
+                         <td className={`${th} text-center`}>{r.nbColis}</td>
+                         <td className={`${th} text-center`}>{r.qtyPerColis}</td>
+                         <td className={`${th} text-center font-semibold`}>{r.totalQty}</td>
+                         <td className={`${th} text-center`}>{r.orderNumber || '-'}</td>
+                         <td className={`${th} text-right`}>{poidsDisplay}</td>
+                       </tr>
+                     );
+                   })}
+                   <tr>
+                     <td className={`${th} text-right font-bold uppercase`} colSpan={2}>Totaux</td>
+                     <td className={`${th} text-center font-bold`}>{totColis}</td>
+                     <td className={`${th} text-center font-bold`}>{totQty}</td>
+                     <td className={`${th} text-center`}>—</td>
+                     <td className={`${th} text-right font-bold`}>{totPoids.toLocaleString('fr-FR', { minimumFractionDigits: 3 })}</td>
+                   </tr>
+                 </tbody>
+               </table>
 
-              <div className="mt-6 text-sm">
-                <span className="font-bold">Commentaire :</span>
-                <span className="ml-2 tracking-widest">____________________________________________________</span>
-              </div>
-            </div>
-          </div>
-        );
-      })()}
+               <div className="mt-6 text-sm">
+                 <span className="font-bold">Commentaire :</span>
+                 <span className="ml-2 tracking-widest">____________________________________________________</span>
+               </div>
+             </div>
+           </div>
+         );
+       })()}
 
       {/* Barre de navigation mobile en bas (Menu Principal / Session / Scan) à Historique DANS la session */}
       {isMobile && (

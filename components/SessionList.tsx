@@ -6,6 +6,7 @@ import { computeColisGroups } from '../services/colis';
 import { getCompanyName } from '../services/settings';
 import { SessionFormWindow, SessionFormData } from './SessionFormWindow';
 import { DownloadInvoiceTemplate } from './DownloadInvoiceTemplate';
+import { useAlertDialog } from './AlertDialog';
 
 interface SessionListProps {
   sessions: DeliverySession[];
@@ -154,6 +155,7 @@ export const SessionList: React.FC<SessionListProps> = ({
   onMenuReturn,
   formSignal = 0,
 }) => {
+  const { showAlert } = useAlertDialog();
   const [showForm, setShowForm] = useState(false);
   const [editingSession, setEditingSession] = useState<DeliverySession | null>(null);
   const [statusFilter, setStatusFilter] = useState<Set<AnomalyKey>>(new Set());
@@ -326,15 +328,29 @@ export const SessionList: React.FC<SessionListProps> = ({
   };
 
   const handleDelete = (session: DeliverySession) => {
-    if (confirm(`Supprimer la session de livraison de ${session.client} (${session.date}) ?`)) {
-      onDeleteSession?.(session.id);
-    }
+    showAlert(
+      `Supprimer la session de livraison de ${session.client} (${session.date}) ?`,
+      {
+        type: 'warning',
+        actions: [
+          { label: 'Annuler', style: 'secondary', action: () => {} },
+          { label: 'Supprimer', style: 'primary', action: () => onDeleteSession?.(session.id) },
+        ],
+      }
+    );
   };
 
   const handleClose = (session: DeliverySession) => {
-    if (confirm(`Clôturer la session de livraison de ${session.client} (${session.date}) ?`)) {
-      onCloseSession?.(session.id);
-    }
+    showAlert(
+      `Clôturer la session de livraison de ${session.client} (${session.date}) ?`,
+      {
+        type: 'warning',
+        actions: [
+          { label: 'Annuler', style: 'secondary', action: () => {} },
+          { label: 'Clôturer', style: 'primary', action: () => onCloseSession?.(session.id) },
+        ],
+      }
+    );
   };
 
   const handleFormSave = (data: SessionFormData) => {

@@ -2,6 +2,7 @@ import React, { useRef, useState, useEffect } from 'react';
 import * as XLSX from 'xlsx';
 import { X, Plus, Upload, Package, Weight, Pencil, Trash2 } from 'lucide-react';
 import { Article } from '../types';
+import { useAlertDialog } from './AlertDialog';
 
 interface ArticleWindowProps {
   articles: Article[];
@@ -15,6 +16,7 @@ interface ArticleWindowProps {
 }
 
 export const ArticleWindow: React.FC<ArticleWindowProps> = ({ articles, onAdd, onImport, onUpdate, onDelete, canEdit = true, canDelete = true, onClose }) => {
+  const { showAlert } = useAlertDialog();
   const [code, setCode] = useState('');
   const [designation, setDesignation] = useState('');
   const [category, setCategory] = useState('');
@@ -53,7 +55,7 @@ export const ArticleWindow: React.FC<ArticleWindowProps> = ({ articles, onAdd, o
   const handleAdd = () => {
     const w = parseFloat(weight.replace(',', '.'));
     if (!code.trim() || isNaN(w) || w <= 0) {
-      alert('Le code et le poids (kg) sont obligatoires.');
+      showAlert('Le code et le poids (kg) sont obligatoires.');
       return;
     }
     if (editingId) {
@@ -77,8 +79,16 @@ export const ArticleWindow: React.FC<ArticleWindowProps> = ({ articles, onAdd, o
   };
 
   const handleDelete = (article: Article) => {
-    if (!confirm(`Supprimer l'article ${article.code} ?`)) return;
-    onDelete?.(article.id);
+    showAlert(
+      `Supprimer l'article ${article.code} ?`,
+      {
+        type: 'warning',
+        actions: [
+          { label: 'Annuler', style: 'secondary', action: () => {} },
+          { label: 'Supprimer', style: 'primary', action: () => onDelete?.(article.id) },
+        ],
+      }
+    );
   };
 
   const handleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -111,7 +121,7 @@ export const ArticleWindow: React.FC<ArticleWindowProps> = ({ articles, onAdd, o
       if (imported.length > 0) {
         onImport(imported);
       } else {
-        alert('Aucune ligne valide importée. Format attendu: Code; Désignation; Catégorie; Poids (kg)');
+        showAlert('Aucune ligne valide importée. Format attendu: Code; Désignation; Catégorie; Poids (kg)');
       }
     };
     reader.readAsBinaryString(file);

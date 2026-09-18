@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { Scan, Plus, Camera, X, History } from 'lucide-react';
+import { useAlertDialog } from './AlertDialog';
 
 interface BarcodeScannerProps {
   onScan: (barcode: string) => void;
@@ -9,6 +10,7 @@ interface BarcodeScannerProps {
 }
 
 export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({ onScan, disabled, onManualAddClick, onShowHistory }) => {
+  const { showAlert } = useAlertDialog();
   const [inputVal, setInputVal] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -52,7 +54,7 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({ onScan, disabled
       triggerScan(inputVal.trim());
       setInputVal('');
     } else {
-      alert('Veuillez saisir un code barre avant de valider.');
+      showAlert('Veuillez saisir un code barre avant de valider.');
     }
   };
 

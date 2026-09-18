@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { X, Check } from 'lucide-react';
 import { subscribeSSE, getServerUrl, isSyncEnabled } from '../services/sync';
+import { useAlertDialog } from './AlertDialog';
 
 interface ManualAddModalProps {
   open: boolean;
@@ -11,6 +12,7 @@ interface ManualAddModalProps {
 }
 
 export const ManualAddModal: React.FC<ManualAddModalProps> = ({ open, onClose, onSubmit, paletteOptions, defaultPalette }) => {
+  const { showAlert } = useAlertDialog();
   const [code, setCode] = useState('');
   const [qty, setQty] = useState('');
   const [order, setOrder] = useState('');
@@ -76,7 +78,7 @@ export const ManualAddModal: React.FC<ManualAddModalProps> = ({ open, onClose, o
   const submit = () => {
     const quantity = parseInt(qty, 10);
     if (!code.trim() || isNaN(quantity) || quantity <= 0) {
-      alert('Code câble et quantité (entière positive) obligatoires.');
+      showAlert('Code câble et quantité (entière positive) obligatoires.');
       return;
     }
     onSubmit(code.trim(), quantity, order.trim(), palette);

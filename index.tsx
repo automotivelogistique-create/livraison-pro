@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client';
 import { HashRouter } from 'react-router-dom';
 import { AuthProvider } from './services/AuthContext';
 import { SyncProvider } from './services/SyncContext';
+import { AlertDialogProvider } from './components/AlertDialog';
 import { AppRoutes } from './services/Router';
 import './index.css';
 
@@ -17,7 +18,9 @@ root.render(
     <HashRouter>
       <AuthProvider>
         <SyncProvider>
-          <AppRoutes />
+          <AlertDialogProvider>
+            <AppRoutes />
+          </AlertDialogProvider>
         </SyncProvider>
       </AuthProvider>
     </HashRouter>

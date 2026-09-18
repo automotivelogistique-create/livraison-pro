@@ -8,9 +8,11 @@ import { useSync } from '../services/SyncContext';
 import { can, Permission, ROLE_PERMISSIONS } from '../services/permissions';
 import { getUsers, addUser, deleteUser, changePassword, updateUserRole } from '../services/auth';
 import { getCompanyName, setCompanyName } from '../services/settings';
+import { useAlertDialog } from './AlertDialog';
 
 export const SettingsPage: React.FC = () => {
   const { user } = useAuth();
+  const { showAlert } = useAlertDialog();
   const { serverUrl, syncEnabled, syncConnected, lastSyncAt, setServerUrl, toggleSync, pullNow, testConnection, autoDetect } = useSync();
   const navigate = useNavigate();
   const [serverDraft, setServerDraft] = useState(serverUrl);
@@ -68,18 +70,27 @@ const handleAddUser = async () => {
   const handleDeleteUser = async (id: string) => {
     const canDelete = id !== user?.id && (user?.role !== 'admin' || allUsers.filter(u => u.role === 'admin').length > 1);
     if (!canDelete) {
-      alert('Impossible de supprimer ce compte (dernier administrateur ou compte courant)');
+      showAlert('Impossible de supprimer ce compte (dernier administrateur ou compte courant)');
       return;
     }
-    if (confirm('�`tes-vous sûr de vouloir supprimer cet utilisateur ?')) {
-      const res = await deleteUser(id);
-      if (res.ok) {
-        setShowUsers(false);
-        setShowUsers(true);
-      } else {
-        alert(res.error || 'Erreur lors de la suppression');
+    showAlert(
+      '�`tes-vous sûr de vouloir supprimer cet utilisateur ?',
+      {
+        type: 'warning',
+        actions: [
+          { label: 'Annuler', style: 'secondary', action: () => {} },
+          { label: 'Supprimer', style: 'primary', action: async () => {
+            const res = await deleteUser(id);
+            if (res.ok) {
+              setShowUsers(false);
+              setShowUsers(true);
+            } else {
+              showAlert(res.error || 'Erreur lors de la suppression', { type: 'error' });
+            }
+          }},
+        ],
       }
-    }
+    );
   };
 
   const handleChangePassword = async (id: string, newPwd: string) => {
@@ -89,12 +100,12 @@ const handleAddUser = async () => {
     }
     await changePassword(id, newPwd);
     setUserError('');
-    alert('Mot de passe modifié avec succès');
+    showAlert('Mot de passe modifié avec succès', { type: 'info' });
   };
 
   const handleRoleChange = (id: string, newRole: 'admin' | 'user') => {
     const res = updateUserRole(id, newRole);
-    if (!res.ok) alert(res.error);
+    if (!res.ok) showAlert(res.error);
     setEditRoleId(null);
   };
 

@@ -2,6 +2,7 @@ import React, { useState, Fragment, useMemo, useEffect } from 'react';
 import { ReconciliationStatus, Article, ColisGroupLine, ScannedItem } from '../types';
 import { CheckCircle, AlertCircle, XCircle, Clock, Trash2, Check, X, Save, ChevronDown, Boxes, Plus, ArrowUp, ArrowDown, ArrowUpDown, Lock, Search, Filter } from 'lucide-react';
 import { getArticleByCode } from '../services/articles';
+import { useAlertDialog } from './AlertDialog';
 
 interface Props {
   data: ReconciliationStatus[];
@@ -82,6 +83,7 @@ interface ColisEditorProps {
 }
 
 const ColisEditor: React.FC<ColisEditorProps> = ({ lines, palettes, locked = false, hasScan = false, onSave, onClose }) => {
+  const { showAlert } = useAlertDialog();
   const [draft, setDraft] = useState<ColisGroupLine[]>(
     lines.length > 0 ? lines.map(l => ({ ...l, palette: l.palette || '' })) : (hasScan ? [{ qtyPerColis: 1, nbColis: 1, palette: '' }] : [{ qtyPerColis: 0, nbColis: 0, palette: '' }])
   );
@@ -113,7 +115,7 @@ const ColisEditor: React.FC<ColisEditorProps> = ({ lines, palettes, locked = fal
       }));
     const incomplete = cleaned.some(l => l.qtyPerColis <= 0 || l.nbColis <= 0);
     if (incomplete) {
-      window.alert('Toutes les lignes de colis doivent être entièrement renseignées : quantité par colis et nombre de colis > 0.');
+      showAlert('Toutes les lignes de colis doivent être entièrement renseignées : quantité par colis et nombre de colis > 0.');
       return;
     }
     onSave(cleaned);
@@ -140,47 +142,54 @@ const ColisEditor: React.FC<ColisEditorProps> = ({ lines, palettes, locked = fal
         </div>
 
         <div className="p-4 md:p-5 space-y-3 overflow-auto flex-1">
-          <div className="grid grid-cols-[90px_1fr_1.4fr] sm:grid-cols-[110px_1fr_1.4fr] gap-3 text-xs font-medium text-slate-500 uppercase px-1">
-            <span>Qté / colis</span>
-            <span>Nb colis</span>
-            <span>N° palette</span>
+          <div className="text-xs font-medium text-slate-500 uppercase px-1 mb-2 hidden sm:block">
+            Distribution par colis et palette
           </div>
           {draft.map((l, idx) => (
-            <div key={idx} className="grid grid-cols-[90px_1fr_1.4fr] sm:grid-cols-[110px_1fr_1.4fr] gap-3 items-center">
-              <input
-                type="number"
-                min={0}
-                value={hasScan ? l.qtyPerColis : (l.qtyPerColis || '')}
-                onChange={(e) => update(idx, { qtyPerColis: parseInt(e.target.value) || 0 })}
-                disabled={locked}
-                placeholder={hasScan ? undefined : '-'}
-                className="w-full min-w-0 px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm text-right focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 outline-none disabled:bg-slate-100 disabled:text-slate-500"
-              />
-              <input
-                type="number"
-                min={0}
-                value={hasScan ? l.nbColis : (l.nbColis || '')}
-                onChange={(e) => update(idx, { nbColis: parseInt(e.target.value) || 0 })}
-                disabled={locked}
-                placeholder={hasScan ? undefined : '-'}
-                className="w-full min-w-0 px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm text-right focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 outline-none disabled:bg-slate-100 disabled:text-slate-500"
-              />
-              <div className="flex items-center gap-2 min-w-0">
+            <div key={idx} className="flex flex-col gap-3 p-3 border border-slate-200 rounded-lg">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs text-slate-500 mb-1">Qté / colis</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={hasScan ? l.qtyPerColis : (l.qtyPerColis || '')}
+                    onChange={(e) => update(idx, { qtyPerColis: parseInt(e.target.value) || 0 })}
+                    disabled={locked}
+                    placeholder={hasScan ? undefined : '-'}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm text-right focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 outline-none disabled:bg-slate-100 disabled:text-slate-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-500 mb-1">Nb colis</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={hasScan ? l.nbColis : (l.nbColis || '')}
+                    onChange={(e) => update(idx, { nbColis: parseInt(e.target.value) || 0 })}
+                    disabled={locked}
+                    placeholder={hasScan ? undefined : '-'}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm text-right focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 outline-none disabled:bg-slate-100 disabled:text-slate-500"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs text-slate-500 mb-1">N° palette</label>
                 <select
                   value={l.palette || ''}
                   onChange={(e) => update(idx, { palette: e.target.value })}
                   disabled={locked}
-                  className="flex-1 min-w-0 px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 outline-none disabled:bg-slate-100 disabled:text-slate-500 cursor-pointer"
+                  className="w-full min-w-[120px] px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm focus:ring-2 focus:ring-indigo-200 focus:border-indigo-400 outline-none disabled:bg-slate-100 disabled:text-slate-500 cursor-pointer"
                 >
                   <option value="">—</option>
                   {paletteOptionsAll.map(p => (
                     <option key={p} value={p}>{p}</option>
                   ))}
                 </select>
-                <button onClick={() => remove(idx)} disabled={locked} className="p-2 rounded-lg text-rose-500 hover:bg-rose-50 disabled:opacity-30 disabled:cursor-not-allowed transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center" title="Supprimer cette ligne">
-                  <Trash2 size={16} />
-                </button>
               </div>
+              <button onClick={() => remove(idx)} disabled={locked} className="self-start p-2 rounded-lg text-rose-500 hover:bg-rose-50 disabled:opacity-30 disabled:cursor-not-allowed transition-colors min-h-[44px] min-w-[44px] flex items-center justify-center" title="Supprimer cette ligne">
+                <Trash2 size={16} />
+              </button>
             </div>
           ))}
           <p className="text-xs text-slate-400 px-1">Sélectionnez « — » (vide) pour ne pas modifier l'emplacement des étiquettes.</p>
@@ -212,6 +221,7 @@ const ColisEditor: React.FC<ColisEditorProps> = ({ lines, palettes, locked = fal
 type DispRow = ReconciliationStatus & { dp?: string };
 
 export const ReconciliationTable: React.FC<Props> = ({ data, articles, colisMap, colisByRow, scannedItems = [], locked = false, canEdit = true, paletteOptions, activePalette = '', onEditRow, onDeleteRow, onUpdateColis, onAssignPalette }) => {
+  const { showAlert } = useAlertDialog();
   const [statusFilter, setStatusFilter] = useState<Set<string>>(new Set());
   const [statusMenuOpen, setStatusMenuOpen] = useState(false);
   const [search, setSearch] = useState('');
@@ -425,8 +435,16 @@ export const ReconciliationTable: React.FC<Props> = ({ data, articles, colisMap,
   const handleDelete = (e: React.MouseEvent, row: ReconciliationStatus) => {
     e.stopPropagation();
     if (readOnly) return;
-    if (!window.confirm(`Supprimer la ligne ${row.item.cableCode} (${row.item.orderNumber}) ?`)) return;
-    onDeleteRow?.(row);
+    showAlert(
+      `Supprimer la ligne ${row.item.cableCode} (${row.item.orderNumber}) ?`,
+      {
+        type: 'warning',
+        actions: [
+          { label: 'Annuler', style: 'secondary', action: () => {} },
+          { label: 'Supprimer', style: 'primary', action: () => onDeleteRow?.(row) },
+        ],
+      }
+    );
   };
 
   const toggleExpand = (key: string) => {
@@ -577,18 +595,22 @@ export const ReconciliationTable: React.FC<Props> = ({ data, articles, colisMap,
           </div>
         </div>
 
-        {(palettes.length > 0 || nbColis > 0 || poids !== null) && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            {palettes.map(p => (
-              <span key={p} className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 font-mono text-xs">{p}</span>
-            ))}
-            {nbColis > 0 && (
-              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-indigo-100 text-indigo-700">
-                <Boxes size={12} className="mr-1" /> {nbColis}
+        {(nbColis > 0 || poids !== null) && (
+          <div className="flex items-center justify-between pt-1">
+            <div className="flex items-center gap-2 flex-wrap">
+              {nbColis > 0 && (
+                <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold bg-indigo-100 text-indigo-700">
+                  <Boxes size={12} className="mr-1" /> {nbColis} colis
+                </span>
+              )}
+              {poids !== null && poids > 0 && (
+                <span className="text-xs text-slate-500">{poids.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} kg</span>
+              )}
+            </div>
+            {palettes.length > 0 && (
+              <span className="text-xs text-slate-400" title={palettes.join(', ')}>
+                {palettes.map(p => p.replace(/^PAL-/, 'P')).join(', ')}
               </span>
-            )}
-            {poids !== null && poids > 0 && (
-              <span className="text-xs text-slate-500">{poids.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} kg</span>
             )}
           </div>
         )}
