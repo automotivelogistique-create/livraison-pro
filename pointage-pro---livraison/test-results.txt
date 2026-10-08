@@ -1,0 +1,12 @@
+SessionsPage is a function ✓
+QuickSyncModal: typeof=function, isUndefined=false
+
+SettingsWindow: typeof=function, isUndefined=false
+
+ArticleWindow: typeof=function, isUndefined=false
+
+ClientWindow: typeof=function, isUndefined=false
+
+ExpediteurWindow: typeof=function, isUndefined=false
+
+SessionFormWindow: typeof=function, isUndefined=false

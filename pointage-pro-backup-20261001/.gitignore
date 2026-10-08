@@ -1,0 +1,44 @@
+# Dependencies
+node_modules/
+*/node_modules/
+
+# Build output
+dist/
+www/
+
+# Android build artefacts
+android/.gradle/
+android/app/build/
+android/build/
+android/captures/
+android/local.properties
+android/**/build/
+*.apk
+!android/keystore/  # keep folder, ignore keystore file below
+
+# Keystore (NEVER commit signing keys)
+android/**/keystore/*.keystore
+*.keystore
+keystore/*.keystore
+
+# Logs
+*.log
+dev-server*.log
+dev*.log
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*.swp
+.vscode/
+.idea/
+
+# Misc
+*.tmp
+
+# Secrets / env (NEVER commit credentials)
+.env
+.env.local
+*.env.local
+.env.*.local
+backend/.env

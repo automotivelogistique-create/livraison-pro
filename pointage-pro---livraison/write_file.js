@@ -1,0 +1,1 @@
+process.argv.slice(1).forEach(function(f){var fs=require("fs");var c=f.split("\n").slice(1).join("\n");var p=f.split("\n")[0];fs.writeFileSync(p,c);console.log("Wrote: "+p);});
