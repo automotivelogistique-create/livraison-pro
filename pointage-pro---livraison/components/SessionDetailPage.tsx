@@ -892,11 +892,12 @@ if (sync.syncEnabled && clientIdRef.current) {
                   }
                   
                   return (
-                    <option key=<span className={state == "CLOTUREE" ? "text-red-600 font-semibold" : "text-slate-700"}>`n                          {p}`n                        </span> value=<span className={state == "CLOTUREE" ? "text-red-600 font-semibold" : "text-slate-700"}>`n                          {p}`n                        </span>>
+                    <option key={p} value={p}>
                       <span className="flex items-center gap-2">
                         <span className={`w-2 h-2 rounded-full ${indicatorBg} ${indicatorColor}`}></span>
-                        <span className={state == "CLOTUREE" ? "text-red-600 font-semibold" : "text-slate-700"}>`n                          {p}`n                        </span>
-                        "
+                        <span className={state === 'CLOTUREE' ? 'text-red-600 font-semibold' : 'text-slate-700'}>
+                          {p}
+                        </span>
                         {state === 'EN_COURS' && hasColis && <span className="text-xs text-amber-600 ml-1">(Avec colis)</span>}
                         {state === 'EN_COURS' && !hasColis && <span className="text-xs text-green-500 ml-1">(Vide)</span>}
                         {state === 'NON_SCANNE' && <span className="text-xs text-slate-400 ml-1">(Non scannée)</span>}
@@ -905,6 +906,19 @@ if (sync.syncEnabled && clientIdRef.current) {
                   )
                 })}
               </select>
+              {currentPalette !== ALL_PALETTES && currentPaletteState && !isClosed && (
+                <button
+                  onClick={handleTogglePaletteState}
+                  className={`p-2 rounded-lg transition-colors flex-shrink-0 ml-2 ${
+                    currentPaletteState === 'CLOTUREE'
+                      ? 'bg-red-100 text-red-700 hover:bg-red-200'
+                      : 'bg-amber-100 text-amber-700 hover:bg-amber-200'
+                  }`}
+                  title={currentPaletteState === 'CLOTUREE' ? 'Rouvrir la palette' : 'Clôturer la palette'}
+                >
+                  {currentPaletteState === 'CLOTUREE' ? <Unlock size={20} /> : <Lock size={20} />}
+                </button>
+              )}
               {currentPalette !== ALL_PALETTES && currentPaletteState && (
                 <span className={`px-2 py-1 rounded-lg text-xs font-medium ${
                   currentPaletteState === 'CLOTUREE' ? 'bg-red-50 text-red-700' :
@@ -917,21 +931,6 @@ if (sync.syncEnabled && clientIdRef.current) {
               )}
 </div>
             </div>
-            {currentPalette !== ALL_PALETTES && currentPaletteState && !isClosed && (
-              <div className="mt-2">
-                <button
-                  onClick={handleTogglePaletteState}
-                  className={`p-2 rounded-lg transition-colors ${
-                    currentPaletteState === 'CLOTUREE'
-                      ? 'bg-red-100 text-red-700 hover:bg-red-200'
-                      : 'bg-amber-100 text-amber-700 hover:bg-amber-200'
-                  }`}
-                  title={currentPaletteState === 'CLOTUREE' ? 'Rouvrir la palette' : 'Clôturer la palette'}
-                >
-                  {currentPaletteState === 'CLOTUREE' ? <Unlock size={18} /> : <Lock size={18} />}
-                </button>
-              </div>
-            )}
 <BarcodeScanner
             onScan={handleScan}
             disabled={!currentPalette || currentPalette === ALL_PALETTES || isClosed || currentPaletteState === 'CLOTUREE'}

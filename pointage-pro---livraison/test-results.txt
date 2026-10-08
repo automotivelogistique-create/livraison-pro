@@ -1,4 +1,9 @@
-SessionsPage is a function ✓
+SessionsPage is a function ✓SessionsPage name: SessionsPage
+
+SessionList import verified
+SessionList typeof: function
+SessionList name: SessionList
+
 QuickSyncModal: typeof=function, isUndefined=false
 
 SettingsWindow: typeof=function, isUndefined=false

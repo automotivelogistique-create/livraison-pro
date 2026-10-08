@@ -134,9 +134,9 @@ const ColisEditor: React.FC<ColisEditorProps> = ({ lines, palettes, cableCode, o
            <h3 className="font-bold text-slate-900 flex items-center gap-2">
              <Boxes size={18} className="text-indigo-600" /> Modifier les colis
              {(cableCode || orderNumber) && (
-               <span className="text-sm font-normal text-slate-500">
-                 â€” Article : {cableCode || 'â€”'} | Ordre : {orderNumber || 'â€”'}
-               </span>
+<span className="text-sm font-normal text-slate-500">
+                  — Article : {cableCode || '—'} | Ordre : {orderNumber || '—'}
+                </span>
              )}
              {locked && (
                <span className="ml-2 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide bg-slate-200 text-slate-600">
@@ -157,7 +157,7 @@ const ColisEditor: React.FC<ColisEditorProps> = ({ lines, palettes, cableCode, o
             <div key={idx} className="flex flex-col gap-3 p-3 border border-slate-200 rounded-lg">
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs text-slate-500 mb-1">Qtƒ© / colis</label>
+                  <label className="block text-xs text-slate-500 mb-1">Qt\u00e9 / colis</label>
                   <input
                     type="number"
                     min={0}
@@ -596,10 +596,10 @@ const groupsFor = (key: string): ColisGroupLine[] => colisMap[key] ?? colisByRow
             <td colSpan={8} className="px-6 py-2 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-bold uppercase tracking-wide text-indigo-700">
-                {label} â€” {rows.length} ligne{rows.length > 1 ? 's' : ''}
+                {label} — {rows.length} ligne{rows.length > 1 ? 's' : ''}
               </span>
               <span className="font-semibold text-indigo-600 tabular-nums">
-                Colis: {gTotals.colis} Â· Scannƒ©: {gTotals.scanned} Â· Attendu: {gTotals.expected} Â· ƒ‰cart: {gTotals.diff > 0 ? `+${gTotals.diff}` : gTotals.diff} Â· Poids: {totalWeight.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} kg
+                Colis: {gTotals.colis} · Scanné: {gTotals.scanned} · Attendu: {gTotals.expected} · Écart: {gTotals.diff > 0 ? `+${gTotals.diff}` : gTotals.diff} · Poids: {totalWeight.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} kg
               </span>
             </div>
           </td>
@@ -609,7 +609,7 @@ const groupsFor = (key: string): ColisGroupLine[] => colisMap[key] ?? colisByRow
     );
   };
 
-  // ----- Vue mobile : cartes empilƒ©es -----
+  // ----- Vue mobile : cartes empilées -----
   const renderMobileRow = (row: ReconciliationStatus, key: string) => {
     const isEditing = editingId === row.item.id;
     const poids = rowWeight(row);
@@ -718,7 +718,7 @@ const groupsFor = (key: string): ColisGroupLine[] => colisMap[key] ?? colisByRow
     <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden flex flex-col h-full pb-[calc(env(safe-area-inset-bottom)+1rem)]">
       <div className="p-4 border-b border-slate-100 bg-slate-50 space-y-3">
         <div className="flex justify-between items-center flex-wrap gap-2">
-          <h3 className="font-semibold text-slate-800">Dƒ©tail du Rapprochement</h3>
+          <h3 className="font-semibold text-slate-800">Détail du Rapprochement</h3>
           <div className="flex items-center gap-2">
             <span className="text-xs font-medium px-2.5 py-0.5 rounded-full bg-slate-200 text-slate-600">
               {filtered.length} / {data.length} Lignes
@@ -728,7 +728,7 @@ const groupsFor = (key: string): ColisGroupLine[] => colisMap[key] ?? colisByRow
 
         {/* Filtres : statut, recherche, regroupement, enregistrer */}
         <div className="flex flex-wrap items-center gap-2">
-          {/* Filtre statut multi-sƒ©lection (liste dƒ©roulante) */}
+          {/* Filtre statut multi-sélection (liste déroulante) */}
           <div className="relative">
             <button
               type="button"
@@ -826,12 +826,12 @@ const groupsFor = (key: string): ColisGroupLine[] => colisMap[key] ?? colisByRow
             <thead className="text-xs text-slate-500 uppercase bg-slate-50 sticky top-0 z-10">
               <tr>
                 <Th label="Statut" k="status" />
-                <Th label="Code Cƒ¢ble" k="code" />
-                <Th label="NÂ° Ordre" k="order" />
+                <Th label="Code Câble" k="code" />
+                <Th label="N° Ordre" k="order" />
                 <Th label="Nb Colis" k="nbColis" align="center" />
-                <Th label="Scannƒ©" k="scanned" align="right" />
+                <Th label="Scanné" k="scanned" align="right" />
                 <Th label="Attendu" k="expected" align="right" />
-                <Th label="ƒ‰cart" k="diff" align="right" />
+                <Th label="Écart" k="diff" align="right" />
                 
                 <th className="px-6 py-3 font-medium text-center">Actions</th>
               </tr>
@@ -840,7 +840,7 @@ const groupsFor = (key: string): ColisGroupLine[] => colisMap[key] ?? colisByRow
               {sortedFiltered.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="px-6 py-12 text-center text-slate-400">
-                    Aucune donnƒ©e pour ce filtre.
+Aucune donnée pour ce filtre.
                   </td>
                 </tr>
               ) : grouping === 'NONE' ? (
@@ -878,16 +878,16 @@ const groupsFor = (key: string): ColisGroupLine[] => colisMap[key] ?? colisByRow
               {renderMobileSections()}
               <div className="bg-slate-100 rounded-xl border border-slate-200 p-3 text-xs space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-2 font-bold text-slate-800">
-                  <span>Totaux â€” {sortedFiltered.length} ligne{sortedFiltered.length > 1 ? 's' : ''}</span>
+                  <span>Totaux — {sortedFiltered.length} ligne{sortedFiltered.length > 1 ? 's' : ''}</span>
                   <span>Poids: {totals.weight.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} kg</span>
                 </div>
                 <div className="flex items-center justify-between gap-2 font-semibold text-slate-700 tabular-nums">
                   <span>Colis: {totals.colis}</span>
-                  <span>Scannƒ©: {totals.scanned}</span>
+                  <span>Scanné: {totals.scanned}</span>
                   <span>Attendu: {totals.expected}</span>
                   
                   <span className={totals.diff < 0 ? 'text-rose-500' : totals.diff > 0 ? 'text-emerald-500' : 'text-slate-900'}>
-                    ƒ‰cart: {totals.diff > 0 ? `+${totals.diff}` : totals.diff}
+                    Écart: {totals.diff > 0 ? `+${totals.diff}` : totals.diff}
                   </span>
                 </div>
               </div>
