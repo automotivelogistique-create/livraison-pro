@@ -242,7 +242,7 @@ export const ArticleWindow: React.FC<ArticleWindowProps> = ({ articles, onAdd, o
                           {a.category}
                         </span>
                       </td>
-                      <td className="px-4 py-2.5 text-right font-medium text-slate-700">{a.weight.toLocaleString('fr-FR', { minimumFractionDigits: 2 })}</td>
+                      <td className="px-4 py-2.5 text-right font-medium text-slate-700">{a.weight != null ? a.weight.toLocaleString('fr-FR', { minimumFractionDigits: 2 }) : '—'}</td>
                       <td className="px-4 py-2.5">
                         <div className="flex items-center justify-center gap-1">
                           {canEdit && (

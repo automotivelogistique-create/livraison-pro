@@ -612,9 +612,9 @@ export const SessionDetailPage: React.FC = () => {
     return Array.from(statusByKey.values());
   }, [invoiceItems, scannedItems, colisMap]);
 
-  // Stats
-  const totalExpected = useMemo(() => invoiceItems.reduce((acc, curr) => acc + curr.expectedQuantity, 0), [invoiceItems]);
-  const totalScanned = useMemo(() => scannedItems.reduce((acc, curr) => acc + curr.quantity, 0), [scannedItems]);
+  // Stats - Count distinct articles (not quantities)
+  const totalExpected = useMemo(() => new Set(invoiceItems.map(i => `${i.cableCode}-${i.orderNumber}`)).size, [invoiceItems]);
+  const totalScanned = useMemo(() => new Set(scannedItems.map(s => `${s.cableCode}-${s.orderNumber}`)).size, [scannedItems]);
   const partialCount = useMemo(() => reconciliationData.filter(r => r.status === 'PARTIAL').length, [reconciliationData]);
   const missingCount = useMemo(() => reconciliationData.filter(r => r.status === 'MISSING').length, [reconciliationData]);
   const extraCount = useMemo(() => reconciliationData.filter(r => r.status === 'EXTRA').length, [reconciliationData]);
@@ -826,10 +826,6 @@ if (sync.syncEnabled && clientIdRef.current) {
           <p className="text-xs text-slate-500">{activeSession?.date}</p>
         </div>
         <div className="flex items-center gap-2">
-          {can(user, 'MANAGE_SERVER') && (
-            <button onClick={() => setShowAdminMenu(!showAdminMenu)} className="px-3 py-2 bg-indigo-600 text-white text-xs rounded-lg">âš™ï¸</button>
-          )}
-          <button onClick={handleLogout} className="px-3 py-2 bg-slate-200 text-slate-700 text-xs rounded-lg">Dƒ©connexion</button>
         </div>
       </header>
 

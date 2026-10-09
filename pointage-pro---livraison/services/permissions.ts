@@ -40,6 +40,8 @@ export const ROLE_PERMISSIONS: Record<'admin' | 'user', Permission[]> = {
     'CLOSE_SESSION',
     'SCAN_ARTICLES',
     'ADD_ENTITY',
+    'EDIT_ENTITY',
+    'DELETE_ENTITY',
     'IMPORT_EXCEL',
     'EXPORT_EXCEL',
   ],

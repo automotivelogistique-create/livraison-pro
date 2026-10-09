@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html>
+<head><title>Push Expediteurs to Server</title></head>
+<body>
+<h2>Push Expediteurs to Server</h2>
+<div id="status">Ready</div>
+<button onclick="pushExpediteurs()">Push Expediteurs to Server</button>
+<button onclick="checkServer()">Check Server State</button>
+<button onclick="clearLocal()">Clear LocalStorage & Reload</button>
+<script>
+async function pushExpediteurs() {
+  const div = document.getElementById('status');
+  div.innerHTML = '<p>Pushing expediteurs...</p>';
+  
+  const local = localStorage.getItem('pointagepro_expediteurs');
+  if (!local) {
+    div.innerHTML = '<p style="color:red">No expediteurs in localStorage</p>';
+    return;
+  }
+  
+  const expediteurs = JSON.parse(local);
+  div.innerHTML = '<p>Found ' + expediteurs.length + ' expediteurs, pushing...</p>';
+  
+  for (const exp of expediteurs) {
+    try {
+      const resp = await fetch('/api/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type: 'expediteur', payload: exp, source: 'manual-push' })
+      });
+      const result = await resp.json();
+      console.log('Pushed:', exp.name, result);
+    } catch (e) {
+      console.error('Push error:', e);
+      div.innerHTML += '<p style="color:red">Error pushing ' + exp.name + ': ' + e.message + '</p>';
+    }
+  }
+  
+  div.innerHTML += '<p style="color:green">Pushed ' + expediteurs.length + ' expediteurs! Check server.</p>';
+}
+
+async function checkServer() {
+  const div = document.getElementById('status');
+  div.innerHTML = '<p>Checking server...</p>';
+  
+  try {
+    const resp = await fetch('/api/sync');
+    const state = await resp.json();
+    div.innerHTML = '<h3>Server State:</h3><pre>' + JSON.stringify({ 
+      expediteurs: state.expediteurs,
+      updatedAt: state.updatedAt
+    }, null, 2) + '</pre>';
+  } catch (e) {
+    div.innerHTML = '<p style="color:red">Error: ' + e.message + '</p>';
+  }
+}
+
+checkServer();
+</script>
+</body>
+</html>

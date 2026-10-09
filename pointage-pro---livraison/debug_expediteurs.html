@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html>
+<head><title>Debug Expediteurs Sync</title></head>
+<body>
+<h2>Expediteurs Sync Debug</h2>
+<div id="status">Checking...</div>
+<button onclick="checkSync()">Refresh</button>
+<button onclick="clearLocal()">Clear LocalStorage & Reload</button>
+<script>
+async function checkSync() {
+  const div = document.getElementById('status');
+  
+  // Check localStorage
+  const local = localStorage.getItem('pointagepro_expediteurs');
+  div.innerHTML = '<h3>LocalStorage:</h3><pre>' + (local || 'empty') + '</pre>';
+  
+  // Try to pull from server
+  try {
+    const resp = await fetch('/api/expediteurs');
+    if (resp.ok) {
+      const data = await resp.json();
+      div.innerHTML += '<h3>Server Expediteurs:</h3><pre>' + JSON.stringify(data, null, 2) + '</pre>';
+    } else {
+      div.innerHTML += '<h3>Server Error:</h3><pre>' + resp.status + '</pre>';
+    }
+  } catch (e) {
+    div.innerHTML += '<h3>Fetch Error:</h3><pre>' + e.message + '</pre>';
+  }
+}
+
+function clearLocal() {
+  localStorage.removeItem('pointagepro_expediteurs');
+  location.reload();
+}
+
+checkSync();
+</script>
+</body>
+</html>

@@ -1,7 +1,7 @@
 ﻿// SessionsPage - Liste de toutes les sessions (wrapper SessionList)
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Plus, Menu, X, Truck, Settings, ScanLine, ClipboardList, LogOut, Users } from 'lucide-react';
+import { Plus, Menu, X, Truck, Settings, ScanLine, ClipboardList, LogOut, Users, Box } from 'lucide-react';
 import { SessionList } from './SessionList';
 import { useAuth } from '../services/AuthContext';
 import { useSync } from '../services/SyncContext';
@@ -198,6 +198,33 @@ export const SessionsPage: React.FC = () => {
               title="Nouvelle session"
             >
               <Plus size={14} /> Nouvelle session
+            </button>
+          )}
+          {can(user, 'ADD_ENTITY') && (
+            <button
+              onClick={() => setShowArticles(true)}
+              className="px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-lg transition-colors flex items-center gap-1.5 min-h-[44px]"
+              title="Gérer les articles"
+            >
+              <Box size={14} /> Articles
+            </button>
+          )}
+          {can(user, 'ADD_ENTITY') && (
+            <button
+              onClick={() => setShowClients(true)}
+              className="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg transition-colors flex items-center gap-1.5 min-h-[44px]"
+              title="Gérer les clients"
+            >
+              <Users size={14} /> Clients
+            </button>
+          )}
+          {can(user, 'ADD_ENTITY') && (
+            <button
+              onClick={() => setShowExpediteurs(true)}
+              className="px-3 py-2 bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold rounded-lg transition-colors flex items-center gap-1.5 min-h-[44px]"
+              title="Gérer les expéditeurs"
+            >
+              <Truck size={14} /> Expéditeurs
             </button>
           )}
           <button

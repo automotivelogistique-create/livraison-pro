@@ -24,6 +24,11 @@ export const StatsCards: React.FC<StatsProps> = ({
   paletteCount = 0,
   scannedPaletteCount = 0,
 }) => {
+  // Calculs des ratios et pourcentages
+  const closureRate = totalArticleCount > 0 ? Math.round((closedArticleCount / totalArticleCount) * 100) : 0;
+  const remainingArticles = Math.max(0, totalArticleCount - closedArticleCount);
+  const completionRate = totalArticleCount > 0 ? Math.round((progress / 100) * 100) : 0;
+  
   const kpiItems = [
     { label: 'Clôturés', value: closedArticleCount, color: 'text-emerald-600', bg: 'bg-emerald-50', icon: <CheckCircle size={18} className="text-emerald-500" /> },
     { label: 'Partiel', value: partialCount, color: 'text-amber-600', bg: 'bg-amber-50', icon: <AlertTriangle size={18} className="text-amber-500" /> },
@@ -53,6 +58,26 @@ export const StatsCards: React.FC<StatsProps> = ({
             <span className="text-slate-400"> / {totalArticleCount.toLocaleString('fr-FR')} Articles</span>
           </p>
         </div>
+        <div className="grid grid-cols-2 gap-2 mb-3">
+          <div className="bg-white p-3 rounded-xl shadow-sm border border-slate-200 flex items-center gap-2.5 min-h-[48px] bg-emerald-50">
+            <div className="p-2 rounded-lg flex-shrink-0 bg-emerald-100">
+              <CheckCircle size={18} className="text-emerald-500" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-[10px] uppercase tracking-wide text-slate-400 font-semibold">Taux clôture</p>
+              <p className="text-lg font-bold text-emerald-600 tabular-nums">{closureRate}%</p>
+            </div>
+          </div>
+          <div className="bg-white p-3 rounded-xl shadow-sm border border-slate-200 flex items-center gap-2.5 min-h-[48px] bg-amber-50">
+            <div className="p-2 rounded-lg flex-shrink-0 bg-amber-100">
+              <AlertTriangle size={18} className="text-amber-500" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-[10px] uppercase tracking-wide text-slate-400 font-semibold">Restants</p>
+              <p className="text-lg font-bold text-amber-600 tabular-nums">{remainingArticles.toLocaleString('fr-FR')}</p>
+            </div>
+          </div>
+        </div>
         <div className="grid grid-cols-2 gap-2">
           {kpiItems.map((item, i) => (
             <div
@@ -71,8 +96,8 @@ export const StatsCards: React.FC<StatsProps> = ({
         </div>
       </div>
 
-      {/* Version desktop : grille de 6 cartes KPI */}
-      <div className="hidden md:grid grid-cols-2 xl:grid-cols-6 gap-3 lg:gap-4">
+      {/* Version desktop : grille de 8 cartes KPI */}
+      <div className="hidden md:grid grid-cols-2 xl:grid-cols-8 gap-3 lg:gap-4">
         <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 text-center">
           <p className="text-[11px] font-bold uppercase tracking-wide text-slate-400 mb-1">Progression</p>
           <p className="text-2xl font-bold text-slate-800 tabular-nums">{progress}%</p>
@@ -82,12 +107,25 @@ export const StatsCards: React.FC<StatsProps> = ({
         </div>
 
         <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 text-center">
-          <p className="text-[11px] font-bold uppercase tracking-wide text-slate-400 mb-1">Clôturés</p>
+          <p className="text-[11px] font-bold uppercase tracking-wide text-emerald-600 mb-1">Taux clôture</p>
+          <p className="text-2xl font-bold text-emerald-600 tabular-nums">{closureRate}%</p>
+          <p className="text-xs text-slate-500 font-medium mt-1">
+            {closedArticleCount.toLocaleString('fr-FR')} / {totalArticleCount.toLocaleString('fr-FR')}
+          </p>
+        </div>
+
+        <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 text-center">
+          <p className="text-[11px] font-bold uppercase tracking-wide text-emerald-600 mb-1">Clôturés</p>
           <p className="text-2xl font-bold text-emerald-600 tabular-nums">{closedArticleCount.toLocaleString('fr-FR')}</p>
         </div>
 
         <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 text-center">
-          <p className="text-[11px] font-bold uppercase tracking-wide text-slim-600 mb-1">Partiel</p>
+          <p className="text-[11px] font-bold uppercase tracking-wide text-amber-600 mb-1">Restants</p>
+          <p className="text-2xl font-bold text-amber-600 tabular-nums">{remainingArticles.toLocaleString('fr-FR')}</p>
+        </div>
+
+        <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 text-center">
+          <p className="text-[11px] font-bold uppercase tracking-wide text-slate-400 mb-1">Partiel</p>
           <p className="text-2xl font-bold text-amber-600 tabular-nums">{partialCount.toLocaleString('fr-FR')}</p>
         </div>
 
