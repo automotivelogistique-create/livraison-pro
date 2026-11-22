@@ -19,6 +19,7 @@ import { ArticleWindow } from './ArticleWindow';
 import { ClientWindow } from './ClientWindow';
 import { ExpediteurWindow } from './ExpediteurWindow';
 import { SettingsWindow } from './SettingsWindow';
+import { PackingListPrint } from './PackingListPrint';
 import { useAlertDialog } from './AlertDialog';
 import { InvoiceItem, ScannedItem, ReconciliationStatus, DeliverySession, Article, Client, Expediteur, ColisGroupLine, PaletteState } from '../types';
 import { getSessionStatus, SESSION_STATUS_META } from '../services/deliverySessions';
@@ -169,7 +170,12 @@ export const SessionDetailPage: React.FC = () => {
   const [showClients, setShowClients] = useState(false);
   const [showExpediteurs, setShowExpediteurs] = useState(false);
   const [printPalette, setPrintPalette] = useState<string | null>(null);
-  const [view, setView] = useState<'HOME' | 'SESSION_LIST' | 'SCAN_LIST' | 'SESSION'>('SESSION');
+    const [showPackingList, setShowPackingList] = useState(false);
+    const [packingExpediteurId, setPackingExpediteurId] = useState('');
+    const [packingClientId, setPackingClientId] = useState('');
+    const [packingPaletteNumber, setPackingPaletteNumber] = useState('');
+    const [packingInvoiceNumber, setPackingInvoiceNumber] = useState('');
+    const [view, setView] = useState<'HOME' | 'SESSION_LIST' | 'SCAN_LIST' | 'SESSION'>('SESSION');
 
   // Refs
   const adminMenuRef = useRef<HTMLDivElement>(null);
@@ -954,27 +960,39 @@ if (sync.syncEnabled && clientIdRef.current) {
         />
 
         {/* Export & Print buttons */}
-        {!isClosed && (
-          <div className="flex gap-2">
-            <button onClick={handleExportPDF} className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg">
-              <FileText size={18} /> Export PDF
-            </button>
-            <button onClick={handleExportExcel} className="flex items-center gap-2 px-4 py-2 bg-green-600 text-white rounded-lg">
-              <FileSpreadsheet size={18} /> Export Excel
-            </button>
-            <button
-              onClick={handlePrintPalette}
-              disabled={!currentPalette || currentPalette === ALL_PALETTES || !currentPaletteState || currentPaletteState !== 'CLOTUREE'}
-              className={`flex items-center gap-2 px-4 py-2 rounded-lg ${
-                !currentPalette || currentPalette === ALL_PALETTES || !currentPaletteState || currentPaletteState !== 'CLOTUREE'
-                  ? 'bg-slate-300 text-slate-500 cursor-not-allowed'
-                  : 'bg-indigo-600 text-white hover:bg-indigo-700'
-              }`}
-            >
-              <Printer size={18} /> Imprimer liste colisage
-            </button>
-          </div>
-        )}
+                {!isClosed && (
+                  <div className="flex gap-2 flex-wrap">
+                    <button onClick={handleExportPDF} className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg">
+                      <FileText size={18} /> Export PDF
+                    </button>
+                    <button onClick={handleExportExcel} className="flex items-center gap-2 px-4 py-2 bg-green-600 text-white rounded-lg">
+                      <FileSpreadsheet size={18} /> Export Excel
+                    </button>
+                    <button
+                      onClick={handlePrintPalette}
+                      disabled={!currentPalette || currentPalette === ALL_PALETTES || !currentPaletteState || currentPaletteState !== 'CLOTUREE'}
+                      className={`flex items-center gap-2 px-4 py-2 rounded-lg ${
+                        !currentPalette || currentPalette === ALL_PALETTES || !currentPaletteState || currentPaletteState !== 'CLOTUREE'
+                          ? 'bg-slate-300 text-slate-500 cursor-not-allowed'
+                          : 'bg-indigo-600 text-white hover:bg-indigo-700'
+                      }`}
+                    >
+                      <Printer size={18} /> Imprimer liste colisage
+                    </button>
+                    <button
+                      onClick={() => {
+                        setPackingExpediteurId(activeSession?.expediteurId || '');
+                        setPackingClientId(activeSession?.clientId || '');
+                        setPackingPaletteNumber('');
+                        setPackingInvoiceNumber(activeSession?.invoiceNumber || '');
+                        setShowPackingList(true);
+                      }}
+                      className="flex items-center gap-2 px-4 py-2 bg-pp-primaryBtn text-white rounded-lg hover:bg-pp-primaryBtnHover"
+                    >
+                      📦 Liste de colisage
+                    </button>
+                  </div>
+                )}
 
         {/* Modals */}
         <ManualAddModal
@@ -1034,14 +1052,36 @@ if (sync.syncEnabled && clientIdRef.current) {
               onClose={() => setShowClients(false)}
             />}
             {showExpediteurs && <ExpediteurWindow
-              expediteurs={expediteurs}
-              onAdd={sync.addExpediteur}
-              onImport={expediteurs => expediteurs.forEach(e => sync.addExpediteur(e))}
-              onUpdate={sync.updateExpediteur}
-              onDelete={sync.deleteExpediteur}
-              onClose={() => setShowExpediteurs(false)}
-            />}
-    <div id="print-area" className="hidden print:block">
+                          expediteurs={expediteurs}
+                          onAdd={sync.addExpediteur}
+                          onImport={expediteurs => expediteurs.forEach(e => sync.addExpediteur(e))}
+                          onUpdate={sync.updateExpediteur}
+                          onDelete={sync.deleteExpediteur}
+                          onClose={() => setShowExpediteurs(false)}
+                        />}
+
+                    {/* Packing List / Bon de livraison Modal */}
+                    {showPackingList && (
+                      <PackingListPrint
+                        session={activeSession!}
+                        articles={articles}
+                        clients={clients}
+                        expediteurs={expediteurs}
+                        selectedExpediteurId={packingExpediteurId}
+                        selectedClientId={packingClientId}
+                        onExpediteurChange={setPackingExpediteurId}
+                        onClientChange={setPackingClientId}
+                        paletteNumber={packingPaletteNumber}
+                        onPaletteNumberChange={setPackingPaletteNumber}
+                        invoiceNumber={packingInvoiceNumber}
+                        onInvoiceNumberChange={setPackingInvoiceNumber}
+                        onClose={() => setShowPackingList(false)}
+                        onPrint={() => window.print()}
+                        onExportPdf={() => {}}
+                      />
+                    )}
+
+                <div id="print-area" className="hidden print:block">
       <div className="p-4 md:p-6 print:border print:border-black">
         {/* Header */}
         <div className="flex flex-col md:flex-row justify-between items-center mb-6 print:border-b print:border-black pb-4">
