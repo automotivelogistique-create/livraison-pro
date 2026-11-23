@@ -99,6 +99,211 @@ html, body {
   .pp-link-header {
     @apply text-xs font-medium text-slate-300 hover:text-white transition-colors cursor-pointer;
   }
+
+  /* Packing List / Bon de livraison */
+  .pp-packing-header {
+    @apply bg-white rounded-2xl shadow-sm border border-slate-200 p-4 md:p-6 mb-4;
+  }
+  .pp-header-row {
+    @apply grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-6;
+  }
+  .pp-block {
+    @apply bg-slate-50 rounded-xl p-4 border border-slate-100;
+  }
+  .pp-block-label {
+    @apply block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2;
+  }
+  .pp-select {
+    @apply w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-sm font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-pp-primaryBtn/20 focus:border-pp-primaryBtn min-h-[44px];
+  }
+  .pp-block-details {
+    @apply mt-2 text-sm text-slate-600 space-y-1;
+  }
+  .pp-input {
+    @apply w-full px-3 py-2 bg-white border border-slate-200 rounded-lg text-sm font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-pp-primaryBtn/20 focus:border-pp-primaryBtn min-h-[44px];
+  }
+  .pp-session-info {
+    @apply mt-4 grid grid-cols-1 md:grid-cols-3 gap-4 pt-4 border-t border-slate-100;
+  }
+  .pp-info-item {
+    @apply flex items-center gap-2;
+  }
+  .pp-info-label {
+    @apply text-xs font-semibold text-slate-500;
+  }
+  .pp-info-value {
+    @apply text-sm text-slate-700 font-medium;
+  }
+
+  /* Packing List Table */
+  .pp-packing-table {
+    @apply bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden;
+  }
+  .pp-packing-table table {
+    @apply w-full text-sm;
+  }
+  .pp-packing-table th {
+    @apply px-4 py-3 text-left font-semibold text-slate-600;
+  }
+  .pp-packing-table td {
+    @apply px-4 py-3;
+  }
+  .pp-packing-table tbody tr {
+    @apply border-t border-slate-100;
+  }
+  .pp-packing-table tbody tr:last-child {
+    @apply bg-slate-50 font-semibold;
+  }
+
+  /* ===== NEW Packing List Design (form-style, Navy Blue Header) ===== */
+  .pl-page {
+    @apply max-w-[210mm] mx-auto bg-white shadow-lg border border-slate-200;
+  }
+  .pl-header {
+    @apply bg-white;
+  }
+  .pl-title-bar {
+    @apply flex items-stretch justify-between px-6 py-4 border-b-2 border-blue-900;
+    background: #1e3a5f !important;
+  }
+  .pl-title-left {
+    @apply flex flex-col justify-center;
+  }
+  .pl-title-text {
+    @apply text-white font-black text-base tracking-wide leading-tight;
+  }
+  .pl-subtitle {
+    @apply text-blue-200 text-xs mt-1;
+  }
+  .pl-title-right {
+    @apply flex flex-col items-end gap-1 min-w-[160px];
+  }
+  .pl-meta-row {
+    @apply flex items-center gap-2 text-sm;
+  }
+  .pl-meta-label {
+    @apply text-blue-200 text-xs font-semibold uppercase tracking-wide;
+  }
+  .pl-meta-value {
+    @apply text-white font-bold text-sm;
+  }
+  .pl-palette-input {
+    @apply bg-transparent border-none text-white font-bold text-sm w-20 text-right focus:outline-none focus:ring-0 placeholder-blue-300;
+  }
+  .pl-selectors {
+    @apply hidden px-6 py-3 bg-slate-50 border-b border-slate-200;
+  }
+  .pl-selector-group {
+    @apply flex flex-col gap-1;
+  }
+  .pl-selector-group label {
+    @apply text-xs font-semibold text-slate-500 uppercase tracking-wide;
+  }
+  .pl-selector {
+    @apply w-full px-2 py-1 border border-slate-300 rounded text-sm min-h-[36px];
+  }
+  .pl-selector-text {
+    @apply w-full px-2 py-1 border border-slate-300 rounded text-sm min-h-[36px];
+  }
+  .pl-addresses {
+    @apply grid grid-cols-2 gap-0 border-b border-slate-300;
+  }
+  .pl-address-col {
+    @apply p-4;
+  }
+  .pl-address-col:first-child {
+    @apply bg-blue-50/60;
+  }
+  .pl-address-header {
+    @apply text-[10px] font-black uppercase tracking-widest mb-2 pb-1 border-b border-blue-200;
+    color: #1e3a5f;
+    letter-spacing: 0.08em;
+  }
+  .pl-address-body {
+    @apply text-xs space-y-0.5 text-slate-700;
+  }
+  .pl-name-bold {
+    @apply font-bold text-sm text-slate-900;
+  }
+  .pl-placeholder {
+    @apply text-slate-400 italic;
+  }
+  .pl-date-row {
+    @apply flex justify-between items-center px-6 py-2 border-b border-slate-200 bg-slate-50/50;
+  }
+  .pl-date-label {
+    @apply text-xs font-semibold text-slate-500 uppercase tracking-wide;
+  }
+  .pl-date-value {
+    @apply text-sm font-bold text-slate-800;
+  }
+  .pl-ref-row {
+    @apply flex justify-end items-center px-6 py-1.5 bg-slate-50/50 border-b border-slate-200;
+  }
+  .pl-ref-item {
+    @apply flex items-center gap-1.5 text-xs;
+  }
+  .pl-ref-key {
+    @apply font-semibold text-slate-500 uppercase tracking-wide;
+  }
+  .pl-ref-val {
+    @apply font-bold text-slate-800;
+  }
+  .pl-signatures {
+    @apply flex justify-between px-6 pt-8 pb-4 border-t border-slate-300 mt-4;
+  }
+  .pl-sig-block {
+    @apply flex flex-col items-center gap-1 w-[45%];
+  }
+  .pl-sig-label {
+    @apply text-[10px] font-bold text-slate-500 uppercase tracking-wider text-center;
+  }
+  .pl-sig-line {
+    @apply w-full h-px bg-slate-400;
+  }
+  .pl-footer-note {
+    @apply text-center text-[10px] text-slate-400 italic py-3 border-t border-slate-100;
+  }
+
+  /* ===== PL Table (new form-style) ===== */
+  .pl-table {
+    @apply w-full border-collapse bg-white;
+  }
+  .pl-table th,
+  .pl-table td {
+    @apply border border-slate-300 px-2 py-1.5 text-xs;
+  }
+  .pl-th-ref,
+  .pl-td-code {
+    width: 28%;
+    @apply font-bold text-left align-top;
+  }
+  .pl-th-num,
+  .pl-td-num {
+    width: 12%;
+    @apply font-bold text-center;
+  }
+  .pl-td-total {
+    width: 12%;
+    @apply font-semibold text-right;
+  }
+  .pl-td-weight {
+    width: 14%;
+    @apply font-semibold text-right;
+  }
+  .pl-totals-row td {
+    @apply bg-slate-100 border-t-2 border-slate-500 font-black text-slate-900;
+  }
+  .pl-td-ref {
+    @apply font-bold text-left uppercase;
+  }
+  .pl-td-ref span {
+    @apply font-normal normal-case text-slate-500 ml-1;
+  }
+  .pl-bold {
+    @apply font-black;
+  }
+
   .no-scrollbar::-webkit-scrollbar {
     display: none;
   }

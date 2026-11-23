@@ -57,238 +57,195 @@ export const PackingListPrint: React.FC<PackingListPrintProps> = ({
       const innerW = pageWidth - 2 * margin;
       let y = margin;
 
-      // ── Titre ──────────────────────────────────────────────────────
-      doc.setFontSize(20);
+      // ── Navy header banner ─────────────────────────────────────────
+      const headerH = 68;
+      doc.setFillColor(30, 58, 95); // #1e3a5f
+      doc.rect(0, 0, pageWidth, headerH, 'F');
+      doc.setTextColor(255, 255, 255);
+      doc.setFontSize(16);
       doc.setFont('helvetica', 'bold');
-      doc.setTextColor(15, 25, 47);
-      doc.text('LISTE DE COLISAGE', pageWidth / 2, y, { align: 'center' });
-      y += 22;
-      doc.setFontSize(11);
+      doc.text('LISTE DE COLISAGE / DISTINTA DI IMBALLAGGIO', pageWidth / 2, y + 20, { align: 'center' });
+      doc.setFontSize(8);
       doc.setFont('helvetica', 'normal');
-      doc.setTextColor(100, 116, 139);
-      doc.text('Bon de livraison / Packing list', pageWidth / 2, y, { align: 'center' });
-      y += 22;
+      doc.setTextColor(180, 200, 230);
+      doc.text('Document d\'accompagnement export — Documento di trasporto', pageWidth / 2, y + 34, { align: 'center' });
 
-      // Ligne bleue
-      doc.setDrawColor(29, 97, 231);
-      doc.setLineWidth(1.5);
-      doc.line(margin, y, pageWidth - margin, y);
-      y += 18;
+      // Date & Palette (right side of navy banner)
+      doc.setFontSize(9);
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(255, 255, 255);
+      const rightDateY = y + 18;
+      doc.text('Date :', margin + innerW - 130, rightDateY);
+      doc.setFont('helvetica', 'normal');
+      const dStr = session.date
+        ? (() => { try { return new Date(session.date).toLocaleDateString('fr-FR'); } catch { return session.date; } })()
+        : new Date().toLocaleDateString('fr-FR');
+      doc.text(dStr, margin + innerW - 50, rightDateY);
+      doc.setFont('helvetica', 'bold');
+      doc.text('Palette N° :', margin + innerW - 130, rightDateY + 14);
+      doc.setFont('helvetica', 'normal');
+      doc.text(effectivePalette || '—', margin + innerW - 50, rightDateY + 14);
+      y += headerH + 10;
 
-      // ── Expéditeur & Destinataire (deux colonnes) ─────────────────
+      // ── Expéditeur & Destinataire (deux colonnes) ────────────────
       const colW = (innerW - 16) / 2;
+      const sectionH = 72;
 
       // --- Gauche: EXPÉDITEUR ---
-      doc.setFontSize(8);
+      doc.setFillColor(239, 246, 255); // blue-50
+      doc.roundedRect(margin, y, colW, sectionH, 2, 2, 'F');
+      doc.setDrawColor(147, 197, 253);
+      doc.roundedRect(margin, y, colW, sectionH, 2, 2, 'S');
+      doc.setFontSize(7);
       doc.setFont('helvetica', 'bold');
-      doc.setTextColor(100, 116, 139);
-      doc.text('EXPEDITEUR / Sender', margin, y);
-      doc.setDrawColor(226, 232, 240);
-      doc.setLineWidth(0.5);
-      doc.line(margin, y + 3, margin + colW, y + 3);
-      y += 12;
-
-      if (exp) {
-        doc.setFontSize(11);
-        doc.setFont('helvetica', 'bold');
-        doc.setTextColor(15, 25, 47);
-        doc.text(exp.name, margin, y);
-        y += 13;
-        doc.setFontSize(9);
-        doc.setFont('helvetica', 'normal');
-        doc.setTextColor(51, 65, 85);
-        const expLines: string[] = [];
-        if (exp.address) expLines.push(exp.address);
-        if (exp.city) expLines.push(exp.city || '');
-        if (exp.phone) expLines.push('Tel: ' + exp.phone);
-        if (exp.email) expLines.push(exp.email);
-        const addrText = expLines.filter(Boolean).join('  |  ') || '—';
-        const wrapped = doc.splitTextToSize(addrText, colW);
-        wrapped.forEach((line: string) => {
-          doc.text(line, margin, y);
-          y += 11;
-        });
-      } else {
-        doc.setFontSize(9);
-        doc.setTextColor(148, 163, 184);
-        doc.text('— non defini —', margin, y);
-        y += 13;
-      }
-      y += 6;
-
-      // --- Droite: DESTINATAIRE ---
-      const rightX = margin + colW + 16;
-      doc.setFontSize(8);
-      doc.setFont('helvetica', 'bold');
-      doc.setTextColor(100, 116, 139);
-      doc.text('DESTINATAIRE / Consignee', rightX, y - 30);
-      doc.setDrawColor(226, 232, 240);
-      doc.line(rightX, y - 27, rightX + colW, y - 27);
+      doc.setTextColor(30, 58, 95);
+      doc.text('EXPEDITEUR / MITTENDE', margin + 6, y + 12);
+      doc.line(margin + 6, y + 16, margin + colW - 6, y + 16);
+      y += 22;
       doc.setFontSize(11);
       doc.setFont('helvetica', 'bold');
       doc.setTextColor(15, 25, 47);
-      if (cli) {
-        doc.text(cli.name, rightX, y - 18);
-        y += 13;
-        doc.setFontSize(9);
-        doc.setFont('helvetica', 'normal');
-        doc.setTextColor(51, 65, 85);
-        const cliLines: string[] = [];
-        if (cli.address) cliLines.push(cli.address);
-        if (cli.city) cliLines.push(cli.city || '');
-        if (cli.phone) cliLines.push('Tel: ' + cli.phone);
-        if (cli.email) cliLines.push(cli.email);
-        const addrText2 = cliLines.filter(Boolean).join('  |  ') || '—';
-        const wrapped2 = doc.splitTextToSize(addrText2, colW);
-        wrapped2.forEach((line: string) => {
-          doc.text(line, rightX, y);
-          y += 11;
-        });
-      } else {
-        doc.setFontSize(9);
-        doc.setTextColor(148, 163, 184);
-        doc.text('— non defini —', rightX, y - 18);
-        y += 13;
-      }
-
+      doc.text(exp?.name || '— NON DEFINI —', margin + 6, y);
       y += 12;
+      doc.setFontSize(8.5);
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(51, 65, 85);
+      if (exp?.address) { doc.text(exp.address, margin + 6, y); y += 10; }
+      if (exp?.city)   { doc.text(exp.city,   margin + 6, y); y += 10; }
+      if (exp?.phone)  { doc.text('Tel: ' + exp.phone, margin + 6, y); y += 10; }
+      y += 4;
 
-      // ── Palette & Facture ──────────────────────────────────────────
+      // --- Droite: DESTINATAIRE ---
+      doc.setFillColor(239, 246, 255);
+      doc.roundedRect(margin + colW + 16, y - sectionH + 22, colW, sectionH, 2, 2, 'F');
+      doc.setDrawColor(147, 197, 253);
+      doc.roundedRect(margin + colW + 16, y - sectionH + 22, colW, sectionH, 2, 2, 'S');
+      doc.setFontSize(7);
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(30, 58, 95);
+      doc.text('DESTINATAIRE / DESTINATARIO', margin + colW + 22, y - sectionH + 34);
+      doc.line(margin + colW + 22, y - sectionH + 38, margin + colW + colW - 6 + 16, y - sectionH + 38);
+      y -= sectionH - 44;
+      doc.setFontSize(11);
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(15, 25, 47);
+      doc.text(cli?.name || '— NON DEFINI —', margin + colW + 22, y);
+      y += 12;
+      doc.setFontSize(8.5);
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(51, 65, 85);
+      if (cli?.address) { doc.text('Adresse : ' + cli.address, margin + colW + 22, y); y += 10; }
+      else               { doc.text('Adresse : —',            margin + colW + 22, y); y += 10; }
+      doc.text('Ville : ' + (cli?.city || '—'), margin + colW + 22, y); y += 10;
+      doc.setFont('helvetica', 'bold');
+      doc.text('Pays / Paese : France', margin + colW + 22, y);
+      y += 14;
+
+      // ── Ligne réfs Palette & Facture ───────────────────────────────
+      doc.setDrawColor(203, 213, 225);
+      doc.setLineWidth(0.5);
+      doc.line(margin, y, pageWidth - margin, y);
+      y += 10;
       doc.setFontSize(8);
       doc.setFont('helvetica', 'bold');
       doc.setTextColor(100, 116, 139);
-      doc.text('N PALETTE', margin, y);
-      doc.text('FACTURE N', rightX, y);
-      y += 13;
-      doc.setFontSize(12);
-      doc.setFont('helvetica', 'bold');
-      doc.setTextColor(15, 25, 47);
-      doc.text(effectivePalette || '—', margin, y);
-      doc.text(effectiveInvoice || '—', rightX, y);
-      y += 18;
-
-      // ── Infos session ──────────────────────────────────────────────
-      doc.setFontSize(8.5);
-      doc.setFont('helvetica', 'bold');
-      doc.setTextColor(100, 116, 139);
-      doc.text('Date:', margin, y);
+      doc.text('FACTURE N°', pageWidth - margin - 60, y);
       doc.setFont('helvetica', 'normal');
-      doc.setTextColor(51, 65, 85);
-      doc.text(session.date || new Date().toLocaleDateString('fr-FR'), margin + 36, y);
-      doc.setFont('helvetica', 'bold');
-      doc.setTextColor(100, 116, 139);
-      doc.text('Session:', margin + 110, y);
-      doc.setFont('helvetica', 'normal');
-      doc.setTextColor(51, 65, 85);
-      doc.text(session.id.slice(0, 8), margin + 152, y);
-      doc.setFont('helvetica', 'bold');
-      doc.setTextColor(100, 116, 139);
-      doc.text('Prepare par:', margin + 220, y);
-      doc.setFont('helvetica', 'normal');
-      doc.setTextColor(51, 65, 85);
-      doc.text(session.prepareBy || '—', margin + 278, y);
-      y += 20;
+      doc.setTextColor(30, 41, 59);
+      doc.text(effectiveInvoice || '—', pageWidth - margin - 6, y, { align: 'right' });
+      y += 14;
 
       // ── Tableau articles ───────────────────────────────────────────
-      const tableData = (session.invoiceItems || []).map((inv, idx) => {
+      const tableRows = (session.invoiceItems || []).map((inv) => {
         const article = articles.find(a => a.code === inv.cableCode);
         const weightPerUnit = article?.weight ?? 0;
         const qtyDelivered = session.scannedItems
           ?.filter(s => s.cableCode === inv.cableCode && s.orderNumber === inv.orderNumber)
           .reduce((sum, s) => sum + s.quantity, 0) ?? 0;
         const totalWeight = qtyDelivered * weightPerUnit;
-        return [
-          String(idx + 1),
-          inv.cableCode,
-          article?.designation ?? inv.designation ?? '—',
-          String(inv.expectedQuantity),
-          String(qtyDelivered),
-          weightPerUnit.toFixed(3),
-          totalWeight.toFixed(3),
-          inv.orderNumber || '—',
-        ];
+        return [inv.cableCode, String(qtyDelivered), String(qtyDelivered), inv.orderNumber || '—', weightPerUnit.toFixed(2)];
       });
 
-      if (tableData.length > 0) {
+      if (tableRows.length > 0) {
         autoTable(doc, {
           startY: y,
-          head: [['#', 'Code cable', 'Designation', 'Qte cmd', 'Qte livree', 'Poids u. (kg)', 'Poids tot. (kg)', 'N Ordre']],
-          body: tableData,
-          theme: 'striped',
+          head: [['RÉFÉRENCE / CODICE', 'N° COLIS/COLLI', 'QTÉ/COLIS', 'QTÉ TOTALE', 'N° ORDRE/ORDINE', 'POIDS/PESO']],
+          body: tableRows,
+          theme: 'plain',
           headStyles: {
             fillColor: [241, 245, 249],
             textColor: [71, 85, 105],
             fontStyle: 'bold',
             fontSize: 8,
             halign: 'center',
+            cellPadding: 3,
           },
           bodyStyles: {
             fontSize: 8,
             textColor: [51, 65, 85],
+            halign: 'center',
+            cellPadding: 2,
           },
-          alternateRowStyles: { fillColor: [248, 250, 252] },
           columnStyles: {
-            0: { cellWidth: 18, halign: 'center' },
-            1: { cellWidth: 52, halign: 'left' },
-            2: { cellWidth: 80, halign: 'left' },
-            3: { cellWidth: 36, halign: 'right' },
-            4: { cellWidth: 36, halign: 'right', textColor: [29, 97, 231] as any },
-            5: { cellWidth: 42, halign: 'right' },
-            6: { cellWidth: 48, halign: 'right', fontStyle: 'bold' },
-            7: { cellWidth: 44, halign: 'left' },
+            0: { halign: 'left', cellWidth: 50 },
+            1: { halign: 'center', cellWidth: 24 },
+            2: { halign: 'center', cellWidth: 28 },
+            3: { halign: 'right', cellWidth: 32, fontStyle: 'semibold' as any },
+            4: { halign: 'left', cellWidth: 44 },
+            5: { halign: 'right', cellWidth: 36, fontStyle: 'semibold' as any },
+          },
+          didParseCell: (data: any) => {
+            if (data.section === 'body' && data.row.index === tableRows.length - 1) {
+              data.cell.styles.fillColor = [248, 250, 252];
+              data.cell.styles.fontStyle = 'bold';
+            }
           },
           margin: { left: margin, right: margin },
-          didDrawPage: (data: any) => {
-            doc.setFontSize(7);
-            doc.setTextColor(148, 163, 184);
-            doc.text(
-              'Pointage Pro Livraison  -  Page ' + doc.getNumberOfPages(),
-              pageWidth / 2,
-              doc.internal.pageSize.getHeight() - 18,
-              { align: 'center' }
-            );
-          },
         });
-
-        const finalY = (doc as any).lastAutoTable.finalY + 12;
-        const totals = tableData.reduce(
-          (acc, row) => ({
-            qtyOrdered: acc.qtyOrdered + Number(row[3]),
-            qtyDelivered: acc.qtyDelivered + Number(row[4]),
-            totalWeight: acc.totalWeight + Number(row[6]),
-          }),
-          { qtyOrdered: 0, qtyDelivered: 0, totalWeight: 0 }
-        );
-        doc.setFontSize(9);
-        doc.setFont('helvetica', 'bold');
-        doc.setTextColor(15, 25, 47);
-        doc.text('TOTAUX', margin, finalY);
-        doc.text(String(totals.qtyOrdered), margin + 115, finalY, { align: 'right' });
-        doc.text(String(totals.qtyDelivered), margin + 155, finalY, { align: 'right' });
-        doc.text('', margin + 197, finalY, { align: 'right' });
-        doc.text(totals.totalWeight.toFixed(3), margin + 248, finalY, { align: 'right' });
-        y = finalY + 22;
+        y = (doc as any).lastAutoTable.finalY + 10;
       }
+
+      // Total row
+      const totals = tableRows.reduce(
+        (acc, row) => ({
+          nbColis: acc.nbColis + Number(row[1]),
+          qtyTotal: acc.qtyTotal + Number(row[3]),
+          totalWeight: acc.totalWeight + Number(row[4]),
+        }),
+        { nbColis: 0, qtyTotal: 0, totalWeight: 0 }
+      );
+      doc.setDrawColor(51, 65, 85);
+      doc.setLineWidth(1.5);
+      doc.line(margin, y - 3, pageWidth - margin, y - 3);
+      doc.setFontSize(9);
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(15, 25, 47);
+      doc.text(`TOTAL / TOTALE`, margin, y + 8);
+      doc.setFont('helvetica', 'normal');
+      doc.text(String(totals.nbColis), margin + 85, y + 8, { align: 'right' });
+      doc.text('', margin + 115, y + 8);
+      doc.text(String(totals.qtyTotal), margin + 155, y + 8, { align: 'right' });
+      doc.text(totals.totalWeight.toFixed(2) + ' kg', pageWidth - margin, y + 8, { align: 'right' });
+      y += 18;
 
       // ── Signatures ─────────────────────────────────────────────────
       const sigY = Math.max(y + 30, doc.internal.pageSize.getHeight() - 70);
       doc.setDrawColor(148, 163, 184);
       doc.setLineWidth(0.5);
-      doc.line(margin, sigY - 8, pageWidth - margin, sigY - 8);
-
+      doc.line(margin, sigY, pageWidth - margin, sigY);
       doc.setFontSize(8);
       doc.setFont('helvetica', 'bold');
       doc.setTextColor(100, 116, 139);
-      doc.text('Signature expediteur', margin, sigY + 4);
-      doc.text('Signature destinataire', pageWidth - margin, sigY + 4, { align: 'right' });
+      doc.text('Signature expediteur', margin, sigY + 14);
+      doc.text('Signature destinataire', pageWidth - margin, sigY + 14, { align: 'right' });
       doc.setDrawColor(71, 85, 105);
       doc.setLineWidth(0.3);
-      doc.line(margin, sigY + 24, margin + 140, sigY + 24);
-      doc.line(pageWidth - margin - 140, sigY + 24, pageWidth - margin, sigY + 24);
+      doc.line(margin, sigY + 30, margin + 130, sigY + 30);
+      doc.line(pageWidth - margin - 130, sigY + 30, pageWidth - margin, sigY + 30);
 
-      const fileName = 'BL_' + (effectiveInvoice || session.id) + '_' + new Date().toISOString().slice(0, 10) + '.pdf';
+      const fileName = 'PL_' + (effectiveInvoice || session.id) + '_' + new Date().toISOString().slice(0, 10) + '.pdf';
       doc.save(fileName);
-      showAlert('PDF exporte avec succes', { type: 'success' });
+      showAlert('PDF exporte avec succes', { type: 'info' });
     } catch (e) {
       console.error('[PackingListPrint] Export PDF error:', e);
       showAlert('Erreur lors de l\'export PDF', { type: 'error' });
@@ -299,7 +256,7 @@ export const PackingListPrint: React.FC<PackingListPrintProps> = ({
     <div className="pp-packing-print max-w-4xl mx-auto p-4 md:p-6">
       {/* Barre d'actions */}
       <div className="flex items-center justify-between mb-4">
-        <h2 className="text-xl font-bold text-pp-navy">Liste de colisage / Bon de livraison</h2>
+        <h2 className="text-xl font-bold text-pp-navy">Liste de colisage / Distinta di imballaggio</h2>
         <div className="flex items-center gap-2 flex-wrap">
           <button onClick={onPrint} className="pp-btn-white" title="Imprimer (Ctrl+P)">
             Imprimer
@@ -313,27 +270,54 @@ export const PackingListPrint: React.FC<PackingListPrintProps> = ({
         </div>
       </div>
 
-      {/* En-tête avec expéditeur/destinataire synchronisés */}
-      <PackingListHeader
-        session={session}
-        expediteurs={expediteurs}
-        clients={clients}
-        selectedExpediteurId={selectedExpediteurId}
-        selectedClientId={selectedClientId}
-        onExpediteurChange={onExpediteurChange}
-        onClientChange={onClientChange}
-        paletteNumber={effectivePalette}
-        onPaletteNumberChange={onPaletteNumberChange}
-        invoiceNumber={effectiveInvoice}
-        onInvoiceNumberChange={onInvoiceNumberChange}
-      />
+      {/* Document form-style */}
+      <div className="pl-page">
+        {/* Header: Title bar + Addresses */}
+        <PackingListHeader
+          session={session}
+          expediteurs={expediteurs}
+          clients={clients}
+          selectedExpediteurId={selectedExpediteurId}
+          selectedClientId={selectedClientId}
+          onExpediteurChange={onExpediteurChange}
+          onClientChange={onClientChange}
+          paletteNumber={effectivePalette}
+          onPaletteNumberChange={onPaletteNumberChange}
+          invoiceNumber={effectiveInvoice}
+          onInvoiceNumberChange={onInvoiceNumberChange}
+        />
 
-      {/* Tableau des articles */}
-      <PackingListTable session={session} articles={articles} />
+        {/* Ref line */}
+        <div className="pl-ref-row">
+          <div className="pl-ref-item">
+            <span className="pl-ref-key">Facture N° :</span>
+            <span className="pl-ref-val">{effectiveInvoice || '—'}</span>
+          </div>
+        </div>
 
-      {/* Note bas de page */}
-      <div className="mt-4 text-xs text-slate-400 text-center italic">
-        Document genere automatiquement depuis la session {session.id.slice(0, 8)} - {session.date}
+        {/* Tableau des articles */}
+        <PackingListTable
+          session={session}
+          articles={articles}
+          invoiceNumber={effectiveInvoice}
+        />
+
+        {/* Signatures */}
+        <div className="pl-signatures">
+          <div className="pl-sig-block">
+            <div className="pl-sig-label">Signature expediteur</div>
+            <div className="pl-sig-line"></div>
+          </div>
+          <div className="pl-sig-block">
+            <div className="pl-sig-label">Signature destinataire</div>
+            <div className="pl-sig-line"></div>
+          </div>
+        </div>
+
+        {/* Footer note */}
+        <div className="pl-footer-note">
+          Document genere automatiquement depuis la session {session.id.slice(0, 8)} - {session.date || ''}
+        </div>
       </div>
     </div>
   );
