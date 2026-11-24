@@ -6,8 +6,7 @@ const mergeSessionData = (
 ) => {
   const pruneScans = new Set(remote._pruneScanIds || []);
   const pruneInvs = new Set(remote._pruneInvoiceIds || []);
-  const pruneColis = new Set((remote._pruneColisIds || []) as string[]);
-  const colisPruned = new Set(local.colis ? Object.keys(local.colis).filter(k => pruneColis.has(k)) : []);
+  const pruneColisIds = new Set(remote._pruneColisIds || []);
 
   // 1. scanMap: local d'abord (préserve les scans in-flight non encore acquittés)
   const scanMap = new Map<string, ScannedItem>();
@@ -28,9 +27,16 @@ const mergeSessionData = (
     if (!pruneInvs.has(i.id)) invMap.set(i.id, i);
   });
 
-  // 4. Fusion colis: remote écrase local par clé, puis application des prunes
+  // 4. Fusion colis: remote-wins par clé, puis filtrage des lignes prunées par leur ID
   let colisResult = { ...(local.colis || {}), ...(remote.colis || {}) };
-  colisPruned.forEach((k) => { delete colisResult[k]; });
+  for (const [key, lines] of Object.entries(colisResult)) {
+    const filtered = (lines || []).filter(l => !pruneColisIds.has(l.id));
+    if (filtered.length === 0) {
+      delete colisResult[key];
+    } else {
+      colisResult[key] = filtered;
+    }
+  }
 
   // 5. Fusion paletteStates: remote-wins par clé (remote en dernier = autorité serveur)
   const mergedPaletteStates = {
@@ -49,10 +55,8 @@ const mergeSessionData = (
 const mergeById = <T extends { id: string }>(local: T[], remote?: T[]): T[] => {
   if (!remote || remote.length === 0) return local;
   const map = new Map<string, T>();
+  local.forEach((x) => map.set(x.id, x));
   remote.forEach((x) => map.set(x.id, x));
-  local.forEach((x) => {
-    if (!map.has(x.id)) map.set(x.id, x);
-  });
   return Array.from(map.values());
 };
 

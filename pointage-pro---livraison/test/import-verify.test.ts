@@ -1,4 +1,4 @@
-import { test, expect, vi } from 'vitest';
+/// <reference types="vitest/globals" />
 import fs from 'fs';
 
 // Let's check if the problem is with how the components are imported

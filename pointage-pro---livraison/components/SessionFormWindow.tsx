@@ -86,10 +86,27 @@ export const SessionFormWindow: React.FC<SessionFormWindowProps> = ({ clients, e
       showAlert('Veuillez choisir une date de livraison.');
       return;
     }
+    // Snapshot complet du client et expéditeur pour le PDF colisage
+    const selectedClient = clients.find(c => c.name === client);
+    const selectedExpediteur = expediteurs.find(e => e.id === expediteurId);
+
     onSave({
+      // Legacy + snapshot client
       client: client.trim(),
+      clientId: selectedClient?.id,
+      clientName: client.trim(),
+      clientAddress: selectedClient?.address,
+      clientCity: selectedClient?.city,
+      clientPhone: selectedClient?.phone,
+      clientEmail: selectedClient?.email,
       date,
-      expediteurId,
+      // Snapshot expéditeur
+      expediteurId: expediteurId || undefined,
+      expediteurName: selectedExpediteur?.name,
+      expediteurAddress: selectedExpediteur?.address,
+      expediteurCity: selectedExpediteur?.city,
+      expediteurPhone: selectedExpediteur?.phone,
+      expediteurEmail: selectedExpediteur?.email,
       invoiceNumber: invoiceNumber.trim(),
       prepareBy: prepareBy.trim(),
       paletteCount: Math.max(1, parseInt(String(paletteCount), 10) || 1),

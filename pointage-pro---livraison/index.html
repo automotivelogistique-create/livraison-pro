@@ -9,64 +9,24 @@
     <meta name="theme-color" content="#1e293b" />
     <title>Pointage Pro - Livraison</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📦</text></svg>">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <style>
-      body {
-        font-family: 'Inter', sans-serif;
-        /* Prevent zoom on input focus on iOS */
-        -webkit-text-size-adjust: 100%;
-      }
-      /* Safe area insets for notched phones */
-      :root {
-        --safe-top: env(safe-area-inset-top, 0px);
-        --safe-bottom: env(safe-area-inset-bottom, 0px);
-        --safe-left: env(safe-area-inset-left, 0px);
-        --safe-right: env(safe-area-inset-right, 0px);
-      }
-      /* Custom scrollbar for table containers */
-      .custom-scrollbar::-webkit-scrollbar {
-        width: 8px;
-        height: 8px;
-      }
-      .custom-scrollbar::-webkit-scrollbar-track {
-        background: #f1f5f9; 
-      }
-      .custom-scrollbar::-webkit-scrollbar-thumb {
-        background: #cbd5e1; 
-        border-radius: 4px;
-      }
-      .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-        background: #94a3b8; 
-      }
-      /* Touch-friendly tap highlights */
-      button, select, input, [role="button"] {
-        -webkit-tap-highlight-color: rgba(99, 102, 241, 0.3);
-      }
-      /* Print: show only the palette print area */
-      @media print {
-        body * {
-          visibility: hidden;
-        }
-        #print-area,
-        #print-area * {
-          visibility: visible;
-        }
-        #print-area {
-          display: block !important;
-          position: absolute;
-          left: 0;
-          top: 0;
-          width: 100%;
-        }
-      }
-      /* Prevent overscroll bounce on iOS */
-      html, body {
-        overscroll-behavior: none;
-      }
-    </style>
+    <meta name="description" content="Pointage Pro - Gestion des livraisons et pointage de colis en temps réel pour professionnels" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="dns-prefetch" href="//fonts.googleapis.com" />
+    <!-- Fonts chargées en asynchrone : ne bloquent pas le rendu initial -->
+    <link rel="preload" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" as="style" onload="this.onload=null;this.rel='stylesheet'" />
+    <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" /></noscript>
   <link rel="stylesheet" href="/index.css">
   </head>
   <body class="bg-slate-50 text-slate-900">
+    <!-- Splash inline : visible immédiatement, avant que React ne monte -->
+    <div id="splash" class="fixed inset-0 flex items-center justify-center bg-gradient-to-br from-indigo-600 to-violet-600 z-[9999] transition-opacity duration-300">
+      <div class="text-center text-white">
+        <div class="text-3xl mb-1">📦</div>
+        <div class="text-lg font-semibold mb-0.5">Pointage Pro</div>
+        <div class="w-10 h-10 border-3 border-white/30 border-t-white rounded-full animate-spin mx-auto"></div>
+      </div>
+    </div>
     <div id="root"></div>
   <script type="module" src="/index.tsx"></script>
 </body>

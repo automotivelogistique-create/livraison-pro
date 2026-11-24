@@ -1,5 +1,4 @@
 import React, { useRef, useState, useEffect } from 'react';
-import * as XLSX from 'xlsx';
 import { X, Plus, Upload, Users, Pencil, Trash2 } from 'lucide-react';
 import { Client } from '../types';
 import { useAlertDialog } from './AlertDialog';
@@ -136,9 +135,10 @@ export const ClientWindow: React.FC<ClientWindowProps> = ({ clients, onAdd, onIm
     if (!file) return;
 
     const reader = new FileReader();
-    reader.onload = (evt) => {
+    reader.onload = async (evt) => {
       const bstr = evt.target?.result;
       if (!bstr) return;
+      const XLSX = await import('xlsx');
       const wb = XLSX.read(bstr, { type: 'binary' });
       const ws = wb.Sheets[wb.SheetNames[0]];
       const rows = XLSX.utils.sheet_to_json(ws, { header: 1 }) as any[][];

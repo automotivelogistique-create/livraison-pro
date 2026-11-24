@@ -1,8 +1,9 @@
 // Client de synchronisation PointagePro (mode serveur / OptiPick-style)
-// File de push séquentielle (aucune perte même en scan ultra-rapide),
-// reconnexion SSE automatique avec re-pull, check de santé pour l'UI.
-// Support BroadcastChannel pour sync multi-onglets offline.
-import { DeliverySession, Article, Client, Expediteur } from '../types';
+ // File de push séquentielle (aucune perte même en scan ultra-rapide),
+ // reconnexion SSE automatique avec re-pull, check de santé pour l'UI.
+ // Support BroadcastChannel pour sync multi-onglets offline.
+ import { DeliverySession, Article, Client, Expediteur } from '../types';
+ import { Network } from '@capacitor/network';
 
 const BROADCAST_CHANNEL = 'pointagepro_local_sync';
 
@@ -64,7 +65,7 @@ export function subscribeLocalSync(
   }
 }
 
-const SERVER_URL_KEY = 'pointagepro_server_url';
+export const SERVER_URL_KEY = 'pointagepro_server_url';
 const SYNC_ENABLED_KEY = 'pointagepro_sync_enabled';
 const PENDING_KEY = 'pointagepro_pending_push_v1';
 
@@ -122,9 +123,44 @@ export function normalizeServerUrl(input: string): string {
 export function getServerUrl(): string {
   try {
     const raw = localStorage.getItem(SERVER_URL_KEY) || '';
+    const isPort8080 = typeof window !== 'undefined' && window.location.port === '8080';
+    const isPort3025 = typeof window !== 'undefined' && window.location.port === '3025';
+
+    // Auto-cleanup: purge ONLY if the stored URL is actually broken (health check fails).
+    // Do NOT purge based on hostname mismatch - cross-device access (different network/VPN)
+    // may have a different hostname but the server could still be reachable.
+    if (raw) {
+      const normalized = normalizeServerUrl(raw);
+      const isLocalhost3025 = normalized.includes('localhost:3025') || normalized.includes('127.0.0.1:3025');
+      const isLocalhost8080 = normalized.includes('localhost:8080') || normalized.includes('127.0.0.1:8080');
+
+      // On port 8080: localhost:3025 must be replaced by same-origin proxy (this is safe)
+      if (isPort8080 && isLocalhost3025) {
+        console.log('[Sync] Cleaning up wrong server URL for port 8080:', raw);
+        localStorage.removeItem(SERVER_URL_KEY);
+        return '';
+      }
+      // On port 3025: should use localhost:3025, not '' or localhost:8080
+      if (isPort3025 && (isLocalhost8080 || normalized === '')) {
+        console.log('[Sync] Cleaning up wrong server URL for port 3025:', raw);
+        localStorage.removeItem(SERVER_URL_KEY);
+        return 'http://localhost:3025';
+      }
+      // NOTE: We intentionally DO NOT purge URLs pointing to remote hosts just because
+      // the current page's hostname differs. That would break cross-device/VPN access.
+      // The health check in validateStoredUrl (GlobalSyncContext) will verify reachability.
+    }
+
+    if (!raw) {
+      // Default fallback: same-origin (via nginx proxy on 8080) or localhost:3025
+      if (isPort8080) {
+        return ''; // Use nginx proxy via same-origin
+      }
+      return 'http://localhost:3025';
+    }
     return normalizeServerUrl(raw);
   } catch {
-    return '';
+    return 'http://localhost:3025';
   }
 }
 
@@ -138,13 +174,26 @@ export function setServerUrl(url: string) {
 }
 
 // Tente de détecter automatiquement l'adresse IP du serveur sur le réseau local
-export async function autoDetectServerUrl(): Promise<string | null> {
+// fullScan = false : check rapide (localStorage + same-origin proxy) pour le boot
+// fullScan = true  : scan WebRTC complet + sous-réseau (explicit user action in Settings)
+export async function autoDetectServerUrl(fullScan = false): Promise<string | null> {
+  // 1. D'abord, vérifier l'URL déjà sauvegardée dans localStorage (boot rapide)
+  const saved = getServerUrl();
+  if (saved) {
+    const res = await checkServerHealth(saved);
+    if (res.ok) return saved;
+  }
+
+  // 2. Same-origin proxy (via Nginx) - test léger, sans CORS
+  const proxyRes = await checkServerHealth('');
+  if (proxyRes.ok) return '';
+
+  // 3. Scan WebRTC complet UNIQUEMENT si demandé explicitement (fullScan = true)
+  if (!fullScan) return null;
+
   const candidates: string[] = [];
 
-  // 0. Same-origin first : try relative URL via Nginx proxy (no CORS)
-  candidates.push('');
-
-  // 1. IP / Hostname courant de la page (si accès via navigateur local)
+  // IP / Hostname courant de la page (si accès via navigateur local)
   if (typeof window !== 'undefined' && window.location && window.location.hostname) {
     const host = window.location.hostname;
     if (host !== 'localhost' && host !== '127.0.0.1') {
@@ -152,7 +201,7 @@ export async function autoDetectServerUrl(): Promise<string | null> {
     }
   }
 
-  // 1b. Scan du réseau local (détecte l'IP de la machine courante via WebRTC,
+  // Scan du réseau local (détecte l'IP de la machine courante via WebRTC,
   //     puis prome les adresses du même sous-réseau)
   const localIps = await getLocalIps();
   for (const ip of localIps) {
@@ -168,7 +217,7 @@ export async function autoDetectServerUrl(): Promise<string | null> {
     }
   }
 
-  // 2. Gateways et IPs courantes du réseau local
+  // Gateways et IPs courantes du réseau local
   const commonLocalIps = [
     'http://192.168.1.1:3025',   'http://192.168.1.254:3025',
     'http://192.168.0.1:3025',   'http://192.168.0.254:3025',
@@ -181,7 +230,7 @@ export async function autoDetectServerUrl(): Promise<string | null> {
   ];
   commonLocalIps.forEach(ip => candidates.push(ip));
 
-  // 3. Fallbacks standards
+  // Fallbacks standards
   candidates.push('http://localhost:3025');
   candidates.push('http://127.0.0.1:3025');
 
@@ -251,6 +300,9 @@ export interface SyncState {
 
 // Pull complet depuis le serveur
 let pullInProgress = false;
+export function resetPullGuard() {
+  pullInProgress = false;
+}
 export async function pullState(baseUrl: string): Promise<SyncState | null> {
   // Prevent concurrent pullState calls — they compete for DB connections and
   // can overwhelm the server (multiple mount effects + 3s polling).
@@ -344,6 +396,7 @@ export async function checkServerHealth(
 //  - en cas d'échec réseau : les entrées restent en attente et sont renvoyées
 //    au prochain flush (événement "online" / reconnexion SSE / prochain push).
 //  - les entrées en attente sont persistées en localStorage (survit au redémarrage).
+//  - Échecs : suivi par session avec backoff exponentiel, dead letter après MAX_RETRIES
 // ============================================================================
 let ctxUrl = '';
 let ctxClientId = '';
@@ -351,7 +404,77 @@ let flushRunning = false;
 
 const sessionSnapshots = new Map<string, any>();
 const pruneStore = new Map<string, { scanIds: Set<string>; invoiceIds: Set<string>; colisIds: Set<string> }>();
-let entityQueue: { key: string; type: string; payload: any }[] = [];
+let entityQueue: { key: string; type: 'session' | 'article' | 'client' | 'expediteur' | 'session-deleted' | 'article-deleted' | 'client-deleted' | 'expediteur-deleted'; payload: any }[] = [];
+
+// --- Failure tracking & backoff configuration ---
+const failureCount = new Map<string, number>();
+const MAX_RETRIES = 5;
+const RETRY_BASE_DELAY = 2000; // 2 seconds base
+const MAX_RETRY_DELAY = 60000; // 60 seconds max
+
+function getRetryDelay(failureCount: number): number {
+  const delay = RETRY_BASE_DELAY * Math.pow(2, failureCount - 1);
+  return Math.min(delay, MAX_RETRY_DELAY);
+}
+
+const DEAD_LETTER_KEY = 'pointagepro_dead_letter_v1';
+
+function getDeadLetters(): Array<{ sessionId: string; payload: any; errorCount: number; lastError: string; timestamp: number }> {
+  try {
+    const raw = localStorage.getItem('pointagepro_dead_letter_v1');
+    if (!raw) return [];
+    const data = JSON.parse(raw);
+    return Array.isArray(data) ? data : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveDeadLetters(deadLetters: Array<{ sessionId: string; payload: any; errorCount: number; lastError: string; timestamp: number }>) {
+  try {
+    localStorage.setItem('pointagepro_dead_letter_v1', JSON.stringify(deadLetters));
+  } catch {
+    /* ignore */
+  }
+}
+
+function addToDeadLetter(sessionId: string, payload: any, errorCount: number, lastError: string) {
+  const deadLetters = getDeadLetters();
+  deadLetters.push({
+    sessionId,
+    payload,
+    errorCount,
+    lastError,
+    timestamp: Date.now(),
+  });
+  try {
+    localStorage.setItem('pointagepro_dead_letter_v1', JSON.stringify(deadLetters));
+  } catch {
+    /* ignore */
+  }
+}
+
+export function getDeadLetterQueue(): Array<{ sessionId: string; payload: any; errorCount: number; lastError: string; timestamp: number }> {
+  return getDeadLetters();
+}
+
+export function retryDeadLetter(sessionId: string) {
+  const deadLetters = getDeadLetters();
+  const idx = deadLetters.findIndex(d => d.sessionId === sessionId);
+  if (idx === -1) return false;
+  const item = deadLetters[idx];
+  deadLetters.splice(idx, 1);
+  saveDeadLetters(deadLetters);
+  // Re-enqueue for retry
+  sessionSnapshots.set(item.sessionId, item.payload);
+  flushNow();
+  return true;
+}
+
+function clearDeadLetter(sessionId: string) {
+  const deadLetters = getDeadLetters().filter(d => d.sessionId !== sessionId);
+  saveDeadLetters(deadLetters);
+}
 
 function persistPending() {
   try {
@@ -437,7 +560,7 @@ export function enqueuePush(type: string, payload: any, url?: string, clientId?:
   } else {
     const key = `${type}:${payload && payload.id ? payload.id : 'g'}`;
     const idx = entityQueue.findIndex((e) => e.key === key);
-    const entry = { key, type, payload };
+    const entry: typeof entityQueue[0] = { key, type: type as typeof entityQueue[0]['type'], payload };
     if (idx >= 0) entityQueue[idx] = entry;
     else entityQueue.push(entry);
   }
@@ -445,58 +568,138 @@ export function enqueuePush(type: string, payload: any, url?: string, clientId?:
   flushNow();
 }
 
-// Envoie tout ce qui est en attente, dans l'ordre, sans doublon d'exécution.
+// Envoie tout ce qui est en attente, dans l'ordre de priorité P1→P5, sans doublon d'exécution.
 export async function flushNow(): Promise<void> {
   if (flushRunning) return;
+
+  // Health-check avant flush : éviter de dépiler vers un serveur down
+  if (ctxUrl) {
+    const health = await checkServerHealth(ctxUrl);
+    if (!health.ok) {
+      console.warn('[Sync] flushNow skipped — server unreachable:', health.error);
+      return;
+    }
+  }
+
   flushRunning = true;
   try {
-    do {
-      for (const [sid, snapshot] of Array.from(sessionSnapshots.entries())) {
-        const prunes = pruneStore.get(sid);
-        let payload = snapshot;
-        if (prunes && (prunes.scanIds.size > 0 || prunes.invoiceIds.size > 0 || prunes.colisIds.size > 0)) {
-          payload = {
-            ...snapshot,
-            _pruneScanIds: Array.from(prunes.scanIds),
-            _pruneInvoiceIds: Array.from(prunes.invoiceIds),
-            _pruneColisIds: Array.from(prunes.colisIds),
-          };
-        }
-        const ok = await pushDelta(ctxUrl, 'session', payload, ctxClientId);
-        if (ok) {
-          sessionSnapshots.delete(sid);
-          // NOTE: pruneStore is intentionally NOT cleared here.
-          // Prunes track permanent deletions and must survive across multiple
-          // flushNow cycles (e.g. when React effects re-enqueue the session
-          // after a successful push). Without this, a subsequent push that
-          // happens to carry stale data (item still present in a closure-captured
-          // snapshot) would re-add the deleted item on the server because the
-          // server's upsertSessionMerged uses additive merge-by-ID.
-          // Prunes are only cleared when addSessionPrunes is called with a
-          // fresh set (which replaces the entry via the Set accumulation logic).
-        } else {
-          break; // réseau indisponible : on retentera au prochain flush
-        }
+    let pushFailed = false;
+
+    // Collect all pending operations with priority metadata
+    const pendingOps = collectPendingOperations();
+
+    // Sort by priority: P1 (prunes) → P2 (manual edits) → P3 (scans) → P4 (paletteStates) → P5 (entities)
+    pendingOps.sort((a, b) => a.priority - b.priority);
+
+    for (const op of pendingOps) {
+      const ok = await pushDelta(ctxUrl, op.type, op.payload, ctxClientId);
+      if (!ok) {
+        // Handle failure with backoff and retry logic
+        pushFailed = true;
+        // For simplicity, break on first failure and retry with backoff
+        break;
       }
-      while (entityQueue.length > 0) {
-        const entry = entityQueue[0];
-        const ok = await pushDelta(ctxUrl, entry.type as any, entry.payload, ctxClientId);
-        if (!ok) break;
-        entityQueue.shift();
+      // Remove from pending storage on success
+      removePendingOperation(op);
+    }
+
+    // If any push failed, wait with exponential backoff before retrying
+    if (pushFailed) {
+      let maxFailures = 0;
+      for (const count of failureCount.values()) {
+        if (count > maxFailures) maxFailures = count;
       }
-      // If new snapshots were enqueued during this flush cycle (by concurrent
-      // enqueuePush calls that found flushRunning=true), loop again to ensure
-      // they are sent with their prune data attached.
-    } while (sessionSnapshots.size > 0);
+      if (maxFailures > 0) {
+        const delay = getRetryDelay(maxFailures);
+        console.log(`[Sync] Push failed, retrying in ${delay}ms (attempt ${Math.max(...Array.from(failureCount.values()))}/${MAX_RETRIES})`);
+        await new Promise(resolve => setTimeout(resolve, delay));
+      }
+      // Retry the whole batch
+      if (hasPendingOperations()) {
+        return flushNow();
+      }
+    }
   } finally {
     flushRunning = false;
     persistPending();
   }
 }
 
+// Collect all pending operations with priority metadata
+function collectPendingOperations(): Array<{ priority: number; type: 'session' | 'article' | 'client' | 'expediteur' | 'session-deleted' | 'article-deleted' | 'client-deleted' | 'expediteur-deleted'; payload: any; key: string }> {
+  const ops: Array<{ priority: number; type: 'session' | 'article' | 'client' | 'expediteur' | 'session-deleted' | 'article-deleted' | 'client-deleted' | 'expediteur-deleted'; payload: any; key: string }> = [];
+
+  // P1: Sessions with prunes (tombstones/deletions) — HIGHEST PRIORITY
+  for (const [sid, snapshot] of sessionSnapshots.entries()) {
+    const prunes = pruneStore.get(sid);
+    const hasPrunes = prunes && (prunes.scanIds.size > 0 || prunes.invoiceIds.size > 0 || prunes.colisIds.size > 0);
+    
+    let payload = snapshot;
+    if (hasPrunes) {
+      payload = {
+        ...snapshot,
+        _pruneScanIds: Array.from(prunes!.scanIds),
+        _pruneInvoiceIds: Array.from(prunes!.invoiceIds),
+        _pruneColisIds: Array.from(prunes!.colisIds),
+      };
+    }
+    
+    // Priority 1: has prunes (tombstones)
+    // Priority 2: manual edits (detected by presence of specific fields or by tracking)
+    // For now, treat all sessions with prunes as P1, others as P3
+    const priority = hasPrunes ? 1 : 3;
+    
+    ops.push({
+      priority,
+      type: 'session',
+      payload,
+      key: `session:${sid}`,
+    });
+  }
+
+  // P5: Entities (articles, clients, expediteurs) — LOWEST PRIORITY
+  for (const entry of entityQueue) {
+    ops.push({
+      priority: 5,
+      type: entry.type,
+      payload: entry.payload,
+      key: entry.key,
+    });
+  }
+
+  return ops;
+}
+
+function removePendingOperation(op: { type: string; payload: any; key: string }) {
+  if (op.type === 'session') {
+    sessionSnapshots.delete(op.payload.id);
+  } else {
+    const idx = entityQueue.findIndex(e => e.key === op.key);
+    if (idx >= 0) entityQueue.splice(idx, 1);
+  }
+  persistPending();
+}
+
+function hasPendingOperations(): boolean {
+  return sessionSnapshots.size > 0 || entityQueue.length > 0;
+}
+
 // Retour au réseau : on renvoie immédiatement ce qui était en attente.
 if (typeof window !== 'undefined') {
   window.addEventListener('online', () => { flushNow(); });
+
+  // Capacitor Network listener (APK) — plus fiable que 'online' sur Android
+  try {
+    Network.addListener('networkStatusChange', (status) => {
+      if (status.connected) {
+        console.log('[Sync] Network status change → connected, triggering flushNow');
+        flushNow();
+      }
+    });
+  } catch (e) {
+    // Network plugin not available (web fallback)
+    console.debug('[Sync] Capacitor Network plugin not available:', e);
+  }
 }
 
 // ============================================================================

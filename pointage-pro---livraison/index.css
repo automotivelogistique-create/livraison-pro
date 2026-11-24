@@ -2,6 +2,54 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Moved from index.html inline <style> for Vite PWA 2.0 compatibility */
+body {
+  font-family: 'Inter', sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+:root {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+}
+.custom-scrollbar::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: #f1f5f9;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 4px;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+button, select, input, [role="button"] {
+  -webkit-tap-highlight-color: rgba(99, 102, 241, 0.3);
+}
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  #print-area,
+  #print-area * {
+    visibility: visible;
+  }
+  #print-area {
+    display: block !important;
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+  }
+}
+html, body {
+  overscroll-behavior: none;
+}
+
 /* Hide scrollbar for horizontal action bars */
 .no-scrollbar::-webkit-scrollbar {
   display: none;
@@ -37,6 +85,13 @@ html, body {
 }
 .animate-fade-in {
   animation: fade-in 0.15s ease-out;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+.animate-spin {
+  animation: spin 0.8s linear infinite;
 }
 
 /* Custom scrollbar for table containers */

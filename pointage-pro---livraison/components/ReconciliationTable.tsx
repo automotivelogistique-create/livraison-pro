@@ -3,6 +3,7 @@ import { ReconciliationStatus, Article, ColisGroupLine, ScannedItem } from '../t
 import { CheckCircle, AlertCircle, XCircle, Clock, Trash2, Check, X, Save, ChevronDown, Boxes, Plus, ArrowUp, ArrowDown, ArrowUpDown, Lock, Search, Filter } from 'lucide-react';
 import { getArticleByCode } from '../services/articles';
 import { useAlertDialog } from './AlertDialog';
+import { validateColisData } from '../services/utils/validateColis';
 
 interface Props {
   data: ReconciliationStatus[];
@@ -14,6 +15,7 @@ interface Props {
   canEdit?: boolean;
   paletteOptions?: string[];
   activePalette?: string;
+  paletteStates?: Record<string, 'NON_SCANNE' | 'EN_COURS' | 'CLOTUREE'>;
   onEditRow?: (row: ReconciliationStatus, newQuantity: number) => void;
   onDeleteRow?: (row: ReconciliationStatus) => void;
   onUpdateColis?: (key: string, lines: ColisGroupLine[]) => void;
@@ -116,9 +118,10 @@ const ColisEditor: React.FC<ColisEditorProps> = ({ lines, palettes, cableCode, o
         nbColis: parseInt(String(l.nbColis)) || 0,
         palette: (l.palette || '').trim(),
       }));
-    const incomplete = cleaned.some(l => l.qtyPerColis <= 0 || l.nbColis <= 0);
-    if (incomplete) {
-      showAlert('Toutes les lignes de colis doivent ƒªtre entiƒ¨rement renseignƒ©es : quantitƒ© par colis et nombre de colis > 0.');
+    // Validate each line using centralized validation utility
+    const firstInvalid = cleaned.find(l => !validateColisData({ ...l, cableCode: cableCode }).isValid);
+    if (firstInvalid) {
+      showAlert(validateColisData({ ...firstInvalid, cableCode: cableCode }).errorMessage);
       return;
     }
     onSave(cleaned, removedIds.length > 0 ? removedIds : undefined);
@@ -228,7 +231,7 @@ const ColisEditor: React.FC<ColisEditorProps> = ({ lines, palettes, cableCode, o
 
 type DispRow = ReconciliationStatus & { dp?: string };
 
-export const ReconciliationTable: React.FC<Props> = ({ data, articles, colisMap, colisByRow, scannedItems = [], locked = false, canEdit = true, paletteOptions, activePalette = '', onEditRow, onDeleteRow, onUpdateColis, onAssignPalette, onRemoveColis }) => {
+export const ReconciliationTable: React.FC<Props> = ({ data, articles, colisMap, colisByRow, scannedItems = [], locked = false, canEdit = true, paletteOptions, activePalette = '', paletteStates, onEditRow, onDeleteRow, onUpdateColis, onAssignPalette, onRemoveColis }) => {
   const { showAlert } = useAlertDialog();
   const [statusFilter, setStatusFilter] = useState<Set<string>>(new Set());
   const [statusMenuOpen, setStatusMenuOpen] = useState(false);
@@ -896,11 +899,20 @@ Aucune donnée pour ce filtre.
         </div>
       </div>
 
-      {editorKey && (
+      {editorKey && (() => {
+        const rowPalettes = palettesFor(editorKey);
+        const rowLocked = readOnly || (paletteStates ? rowPalettes.some(p => paletteStates[p] === 'CLOTUREE') : false);
+        // Merge standard palette names with all palettes actually used for this article's scans
+        const editorPalettes = (() => {
+          if (!paletteOptions || paletteOptions.length === 0) return allPalettes;
+          const merged = new Set<string>([...rowPalettes, ...paletteOptions]);
+          return Array.from(merged).sort();
+        })();
+        return (
         <ColisEditor
           key={editorKey}
           hasScan={(data.find(r => rowKey(r) === editorKey)?.scannedQuantity ?? 0) > 0}
-          locked={readOnly}
+          locked={rowLocked}
           cableCode={data.find(r => rowKey(r) === editorKey)?.item.cableCode}
           orderNumber={data.find(r => rowKey(r) === editorKey)?.item.orderNumber}
           lines={(editorKey in colisMap ? colisMap[editorKey] : colisByRow[editorKey] ?? []).map((l, idx) => ({
@@ -908,7 +920,7 @@ Aucune donnée pour ce filtre.
             id: l.id ?? `cl-${editorKey}-${idx}`,
             palette: l.palette ?? paletteForQty(editorKey, l.qtyPerColis),
           }))}
-          palettes={paletteOptions && paletteOptions.length > 0 ? paletteOptions : allPalettes}
+          palettes={editorPalettes}
           onSave={(lines, removedIds) => {
             onUpdateColis?.(editorKey, lines);
             if (removedIds && removedIds.length > 0) {
@@ -934,7 +946,8 @@ Aucune donnée pour ce filtre.
           }}
           onClose={() => setEditorKey(null)}
         />
-      )}
+        );
+      })()}
     </div>
   );
 };

@@ -1,4 +1,5 @@
-SessionsPage is a function ✓SessionsPage typeof: function
+SessionsPage import verified
+SessionsPage typeof: function
 SessionsPage name: SessionsPage
 
 SessionList import verified

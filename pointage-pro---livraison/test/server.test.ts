@@ -1,4 +1,4 @@
-﻿import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+﻿/// <reference types="vitest/globals" />
 import http from 'http';
 import fs from 'fs';
 import path from 'path';

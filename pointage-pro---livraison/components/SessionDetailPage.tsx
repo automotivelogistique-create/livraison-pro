@@ -1096,27 +1096,36 @@ if (sync.syncEnabled && clientIdRef.current) {
 
         {/* Info Blocks - Two columns */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6 print:border-b print:border-black pb-4">
-          {/* Left Column: EXPEDITEUR / DESTINATAIRE */}
-          <div className="space-y-4">
-            <div className="print:border print:border-black p-3 bg-gray-50">
-              <h3 className="text-xs font-bold text-gray-600 uppercase tracking-wider mb-2">EXPEDITEUR / METTENTE</h3>
-              <div className="text-sm space-y-1 font-mono">
-                <p><span className="font-medium">Nom:</span> {activeSession?.expediteur || activeSession?.client || '—'}</p>
-                <p><span className="font-medium">Adresse:</span> {activeSession?.expediteurAdresse || '—'}</p>
-                <p><span className="font-medium">Ville:</span> {activeSession?.expediteurVille || '—'}</p>
-                <p><span className="font-medium">Téléphone:</span> {activeSession?.expediteurTelephone || '—'}</p>
-              </div>
-            </div>
-            <div className="print:border print:border-black p-3 bg-gray-50 mt-4">
-              <h3 className="text-xs font-bold text-gray-600 uppercase tracking-wider mb-2">DESTINATAIRE / DESTINATARIO</h3>
-              <div className="text-sm space-y-1 font-mono">
-                <p><span className="font-medium">Nom:</span> {activeSession?.client || '—'}</p>
-                <p><span className="font-medium">Adresse:</span> {activeSession?.clientAdresse || '—'}</p>
-                <p><span className="font-medium">Ville:</span> {activeSession?.clientVille || '—'}</p>
-                <p><span className="font-medium">Pays:</span> {activeSession?.clientPays || 'France'}</p>
-              </div>
-            </div>
-          </div>
+                {/* Resolve expediteur & client from sync lists */}
+                {(() => {
+                  const exp = expediteurs.find(e => e.id === (activeSession?.expediteurId || ''));
+                  const cli = clients.find(c => c.id === (activeSession?.clientId || ''));
+                  return (
+                    <>
+                      {/* Left Column: EXPEDITEUR / DESTINATAIRE */}
+                      <div className="space-y-4">
+                        <div className="print:border print:border-black p-3 bg-gray-50">
+                          <h3 className="text-xs font-bold text-gray-600 uppercase tracking-wider mb-2">EXPEDITEUR / METTANTE</h3>
+                          <div className="text-sm space-y-1 font-mono">
+                            <p><span className="font-medium">Nom:</span> {exp?.name || activeSession?.expediteurName || '—'}</p>
+                            <p><span className="font-medium">Adresse:</span> {exp?.address || activeSession?.expediteurAddress || '—'}</p>
+                            <p><span className="font-medium">Ville:</span> {exp?.city || activeSession?.expediteurCity || '—'}</p>
+                            <p><span className="font-medium">Téléphone:</span> {exp?.phone || activeSession?.expediteurPhone || '—'}</p>
+                          </div>
+                        </div>
+                        <div className="print:border print:border-black p-3 bg-gray-50 mt-4">
+                          <h3 className="text-xs font-bold text-gray-600 uppercase tracking-wider mb-2">DESTINATAIRE / DESTINATARIO</h3>
+                          <div className="text-sm space-y-1 font-mono">
+                            <p><span className="font-medium">Nom:</span> {cli?.name || activeSession?.clientName || '—'}</p>
+                            <p><span className="font-medium">Adresse:</span> {cli?.address || activeSession?.clientAddress || '—'}</p>
+                            <p><span className="font-medium">Ville:</span> {cli?.city || activeSession?.clientCity || '—'}</p>
+                            <p><span className="font-medium">Pays:</span> France</p>
+                          </div>
+                        </div>
+                      </div>
+                    </>
+                  );
+                })()}
 
           {/* Right Column: PALETTE N° / REFERENCE FACTURE / PREPARER PAR */}
           <div className="space-y-4">

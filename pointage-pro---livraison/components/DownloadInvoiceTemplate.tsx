@@ -1,13 +1,13 @@
 import React from 'react';
-import * as XLSX from 'xlsx';
 
 interface DownloadInvoiceTemplateProps {
   filename?: string;
 }
 
-export const downloadInvoiceTemplate = (filename = 'Modèle_Facture_Vierge.xlsx') => {
+export const downloadInvoiceTemplate = async (filename = 'Modèle_Facture_Vierge.xlsx') => {
+  const XLSX = await import('xlsx');
   // Create a new workbook
-  const wb: XLSX.WorkBook = XLSX.utils.book_new();
+  const wb = XLSX.utils.book_new();
 
   // Define header row
   const header = ['CableCode', 'OrderNumber', 'Quantité'];
@@ -15,7 +15,7 @@ export const downloadInvoiceTemplate = (filename = 'Modèle_Facture_Vierge.xlsx'
   const data = [header, ['', '', '']];
 
   // Convert to worksheet
-  const ws: XLSX.WorkSheet = XLSX.utils.aoa_to_sheet(data);
+  const ws = XLSX.utils.aoa_to_sheet(data);
   XLSX.utils.book_append_sheet(wb, ws, 'Facture');
 
   // Generate binary string

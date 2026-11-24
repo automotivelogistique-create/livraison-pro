@@ -1,4 +1,4 @@
-import { test, expect } from 'vitest';
+/// <reference types="vitest/globals" />
 import React from 'react';
 import ReactDOMServer from 'react-dom/server';
 import { BrowserRouter } from 'react-router-dom';

@@ -1,4 +1,4 @@
-﻿import { describe, it, expect } from 'vitest';
+﻿/// <reference types="vitest/globals" />
 import { mergeSessionData, mergeById } from '../services/utils/merge';
 import { ScannedItem, InvoiceItem, PaletteState } from '../types';
 

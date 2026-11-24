@@ -1,5 +1,4 @@
 import React from 'react';
-import * as XLSX from 'xlsx';
 import { Upload } from 'lucide-react';
 import { InvoiceItem } from '../types';
 
@@ -13,7 +12,8 @@ export const ImportInvoice: React.FC<ImportInvoiceProps> = ({ onImport }) => {
     if (!file) return;
 
     const reader = new FileReader();
-    reader.onload = (evt) => {
+    reader.onload = async (evt) => {
+      const XLSX = await import('xlsx');
       const bstr = evt.target?.result;
       const wb = XLSX.read(bstr, { type: 'binary' });
       const wsname = wb.SheetNames[0];

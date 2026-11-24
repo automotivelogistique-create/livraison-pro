@@ -1,17 +1,65 @@
-﻿import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { ArrowLeft, Printer, FileText, FileSpreadsheet, Menu, ChevronDown, LogOut, List, ScanLine, History, MoreVertical, Settings, RefreshCw } from 'lucide-react';
 import { Printer as CapPrinter } from '@capgo/capacitor-printer';
 import { Haptics, ImpactStyle } from '@capacitor/haptics';
-import { jsPDF } from 'jspdf';
-import * as XLSX from 'xlsx';
 
-// Une étiquette peut être scannée plusieurs fois d'affilée avec des données identiques :
-// chaque scan doit produire un colis distinct. Le compteur garantit des IDs uniques même
-// pour des scans dans la même milliseconde (aucun doublon fusionné par identifiant).
+// Une �tiquette peut �tre scann�e plusieurs fois d'affil�e avec des donn�es identiques :
+// chaque scan doit produire un colis distinct. Le compteur garantit des IDs uniques m�me
+// pour des scans dans la m�me milliseconde (aucun doublon fusionn� par identifiant).
 let scanIdCounter = 0;
 const nextScanId = (): string => `${Date.now()}-${(scanIdCounter++).toString(36)}`;
 
-// Feedback haptique + sonore sur scan autorisé et stocké
+// Helper to reduce scanned items by quantity (LIFO)
+function reduceScansByQty(
+  scans: ScannedItem[],
+  key: string,
+  qtyToRemove: number
+): { newScans: ScannedItem[]; removedScanIds: string[] } {
+  const [cableCode, orderNumber] = key.split('-');
+
+  const matchingScans = scans
+    .filter(s => s.cableCode === cableCode && s.orderNumber === orderNumber)
+    .sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime());
+
+  if (matchingScans.length === 0 || qtyToRemove <= 0) {
+    return { newScans: scans, removedScanIds: [] };
+  }
+
+  let remaining = qtyToRemove;
+  const scansToRemove = new Set<string>();
+  const scansToReduce = new Map<string, number>();
+  const removedScanIds: string[] = [];
+
+  for (const scan of matchingScans) {
+    if (remaining <= 0) break;
+    if (scan.quantity <= remaining) {
+      scansToRemove.add(scan.id);
+      removedScanIds.push(scan.id);
+      remaining -= scan.quantity;
+    } else {
+      scansToReduce.set(scan.id, scan.quantity - remaining);
+      remaining = 0;
+    }
+  }
+
+  // Cap at 0: if removed qty > scanned qty, remove all matching scans
+  if (remaining > 0) {
+    matchingScans.forEach(s => {
+      scansToRemove.add(s.id);
+      if (!removedScanIds.includes(s.id)) removedScanIds.push(s.id);
+    });
+    scansToReduce.clear();
+  }
+
+  return {
+    newScans: scans
+      .filter(s => !scansToRemove.has(s.id))
+      .map(s => scansToReduce.has(s.id) ? { ...s, quantity: scansToReduce.get(s.id)! } : s),
+    removedScanIds,
+  };
+}
+
+// Feedback haptique + sonore sur scan autoris� et stock�
 const triggerScanFeedback = async () => {
   try {
     // Vibration (haptics)
@@ -67,6 +115,7 @@ import {
   setupCapacitorAppStateListener,
    broadcastLocalSync,
    normalizeServerUrl,
+   resetPullGuard,
 } from './services/sync';
 import {
   ensureDefaultAdmin,
@@ -107,7 +156,7 @@ function savePersistedPalette(sessionId: string | null, palette: string) {
 
 const isNativeApp = (): boolean => !!(window as any).Capacitor?.isNativePlatform?.();
 
-// Détection mobile : Capacitor (APK) ou écran < 768px
+// D�tection mobile : Capacitor (APK) ou �cran < 768px
 const useIsMobile = () => {
   const [isMobile, setIsMobile] = useState<boolean>(() => isNativeApp() || (typeof window !== 'undefined' && window.innerWidth < 768));
   useEffect(() => {
@@ -118,12 +167,12 @@ const useIsMobile = () => {
   return isMobile;
 };
 
-// Fusion déterministe de deux états de session (local d'abord, distant ensuite) :
-//  - scannedItems : union par id (ordre local conservé, éléments distants ajoutés Ã  la fin)
+// Fusion d�terministe de deux �tats de session (local d'abord, distant ensuite) :
+//  - scannedItems : union par id (ordre local conserv�, �l�ments distants ajout�s à la fin)
 //  - invoiceItems : union par id
-//  - colis        : fusion par clé (local prioritaire par clé)
-//  - _pruneScanIds / _pruneInvoiceIds : suppressions propagées par le serveur ;
-//    un élément supprimé ailleurs ne réapparaît pas chez les autres clients.
+//  - colis        : fusion par cl� (local prioritaire par cl�)
+//  - _pruneScanIds / _pruneInvoiceIds : suppressions propag�es par le serveur ;
+//    un �l�ment supprim� ailleurs ne r�appara�t pas chez les autres clients.
 const mergeSessionData = (
   local: { invoiceItems: InvoiceItem[]; scannedItems: ScannedItem[]; colis?: Record<string, ColisGroupLine[]> },
   remote: { invoiceItems?: InvoiceItem[]; scannedItems?: ScannedItem[]; colis?: Record<string, ColisGroupLine[]>; _pruneScanIds?: string[]; _pruneInvoiceIds?: string[] }
@@ -151,7 +200,7 @@ const mergeSessionData = (
   };
 };
 
-// Fusion d'une liste d'entités par id (locale d'abord, distante ensuite)
+// Fusion d'une liste d'entit�s par id (locale d'abord, distante ensuite)
 const mergeById = <T extends { id: string }>(local: T[], remote?: T[]): T[] => {
   if (!remote || remote.length === 0) return local;
   const map = new Map<string, T>();
@@ -195,7 +244,7 @@ function App() {
     }
   });
 
-  // -- AUTH: écran login au démarrage --
+  // -- AUTH: �cran login au d�marrage --
   const [currentUser, setCurrentUserState] = useState<any>(() => {
     ensureDefaultAdmin();
     return getCurrentUser();
@@ -208,7 +257,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
   const [showSyncModal, setShowSyncModal] = useState<boolean>(false);
   const [newSessionSignal, setNewSessionSignal] = useState<number>(0);
 
-  // Fermer le menu admin au clic Ã  l'extérieur
+  // Fermer le menu admin au clic à l'ext�rieur
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       if (adminMenuRef.current && !adminMenuRef.current.contains(e.target as Node)) {
@@ -228,7 +277,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
   const [syncConnected, setSyncConnected] = useState<boolean>(false);
   const [lastSyncAt, setLastSyncAt] = useState<number | null>(null);
 
-  // Autodétection de l'IP du serveur au premier lancement si aucune IP n'est configurée
+  // Autod�tection de l'IP du serveur au premier lancement si aucune IP n'est configur�e
   useEffect(() => {
     if (!serverUrl) {
       autoDetectServerUrl().then((detected) => {
@@ -239,7 +288,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
       });
     }
   }, []);
-  // Identifiant unique de ce client (anti-écho SSE + suivi côté serveur)
+  // Identifiant unique de ce client (anti-�cho SSE + suivi c�t� serveur)
   const clientIdRef = useRef<string | null>(null);
 
   // Initialize clientIdRef on mount
@@ -258,7 +307,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     }
   }, []);
 
-  // Marqueur Â« l'utilisateur vient de modifier la session active Â» ï¿½ push temps réel
+  // Marqueur « l'utilisateur vient de modifier la session active » � push temps r�el
   const viewDirtyRef = useRef(false);
   const syncPendingRef = useRef(false);
   const activeSessionIdRef = useRef<string | null>(null);
@@ -266,7 +315,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
   // Guard: prevents persistence effect from overwriting localStorage on first render
   const hasMountedRef = useRef(false);
 
-  // Applique l'URL saisie (bouton "Enregistrer") -> ne redéclenche SSE qu'ici
+  // Applique l'URL saisie (bouton "Enregistrer") -> ne red�clenche SSE qu'ici
   const applyServerUrl = (url: string) => {
     const normalized = normalizeServerUrl(url.trim());
     setServerUrl(normalized);
@@ -274,7 +323,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     setServerDraft(normalized);
   };
 
-  // Active/désactive la synchro
+  // Active/d�sactive la synchro
   const toggleSync = (on: boolean) => {
     setSyncEnabled(on);
     setSyncEnabledState(on);
@@ -295,7 +344,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     setCurrentUserState(null);
   };
 
-  // Fusionne un état distant dans l'état local (jamais de perte locale)
+  // Fusionne un �tat distant dans l'�tat local (jamais de perte locale)
   const applyRemoteState = useCallback((remote: SyncState) => {
     if (!remote) return;
     setSessions(prev => {
@@ -324,118 +373,112 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     setExpediteurs(prev => { const next = mergeById(prev, remote.expediteurs); saveExpediteurs(next); return next; });
   }, []);
 
-  // Pull initial au montage si synchro activée (puis renvoi des push en attente)
-  useEffect(() => {
-    if (!syncEnabled) return;
-    setPushContext(serverUrl, clientIdRef.current);
-    (async () => {
-      flushNow();
-      const remote = await pullState(serverUrl);
-      if (remote) applyRemoteState(remote);
-    })();
-  }, [syncEnabled, serverUrl, applyRemoteState]);
-
-  // Pull garanti au montage, même si syncDisabled
-  useEffect(() => {
-    setPushContext(serverUrl, clientIdRef.current);
-    (async () => {
-      await flushNow();
-      const remote = await pullState(serverUrl);
-      if (remote) applyRemoteState(remote);
-    })();
-  }, []);
-
-
-  // SSE temps réel
-  useEffect(() => {
-    if (!syncEnabled) {
-      setSyncConnected(false);
-      return;
-    }
-    const unsub = subscribeSSE(
-      serverUrl,
-      (data) => {
-        const { type, payload } = data;
-        // Mettre Ã  jour le timestamp de dernière synchro Ã  chaque événement reçu
-        if (type === 'session' || type === 'session-deleted' || type === 'article' || type === 'client' || type === 'expediteur' || type === 'article-deleted' || type === 'client-deleted' || type === 'expediteur-deleted' || type === 'full') {
-          setLastSyncAt(Date.now());
-        }
-        if (type === 'session' && payload) {
-          setSessions(prev => {
-            const idx = prev.findIndex((s) => s.id === payload.id);
-            if (idx < 0) {
-              const next = [payload, ...prev];
-              saveSessions(next);
-              return next;
+  // Pull garanti au montage (une seule fois, source de vérité = serveur PostgreSQL)
+      // Puis démarre SSE avec handlers reconnect/resume qui font aussi pullState
+      useEffect(() => {
+        let cancelled = false;
+        let unsub: (() => void) | null = null;
+        setPushContext(serverUrl, clientIdRef.current);
+        (async () => {
+          try {
+            await flushNow();
+            resetPullGuard();
+            console.log('[App] Pull initial - serverUrl:', serverUrl);
+            const remote = await pullState(serverUrl);
+            console.log('[App] Pull initial result:', remote ? { sessions: remote.sessions?.length, articles: remote.articles?.length } : 'null');
+            if (!cancelled && remote) {
+              // Le serveur est la source de vérité : on applique l'état distant
+              applyRemoteState(remote);
             }
-            const local = prev[idx];
-            const pair = mergeSessionData(local, payload);
-            const merged = {
-              ...payload,
-              ...local,
-              invoiceItems: pair.invoiceItems,
-              scannedItems: pair.scannedItems,
-              colis: pair.colis,
-            };
-            const next = prev.map((s) => (s.id === payload.id ? merged : s));
-            saveSessions(next);
-            // L'écran de la session ouverte se rafraîchit en temps réel
-            if (activeSessionIdRef.current === payload.id) {
-              mirrorPendingRef.current = true;
-            }
-            return next;
-          });
-        } else if (type === 'session-deleted' && payload) {
-          setSessions(prev => {
-            const next = prev.filter((s) => s.id !== payload.id);
-            saveSessions(next);
-            return next;
-          });
-          if (activeSessionIdRef.current === payload.id) {
-            setView('SESSION_LIST');
-            setActiveSessionId(null);
-            saveActiveSessionId(null);
+          } catch (e) {
+            console.error('[App] Pull initial error:', e);
           }
-        } else if (type === 'article' && payload) {
-          setArticles((prev) => { const next = mergeById(prev, [payload]); saveArticles(next); return next; });
-        } else if (type === 'client' && payload) {
-          setClients((prev) => { const next = mergeById(prev, [payload]); saveClients(next); return next; });
-        } else if (type === 'expediteur' && payload) {
-          setExpediteurs((prev) => { const next = mergeById(prev, [payload]); saveExpediteurs(next); return next; });
-        } else if (type === 'article-deleted' && payload) {
-          setArticles(prev => { const next = prev.filter(a => a.id !== payload.id); saveArticles(next); return next; });
-        } else if (type === 'client-deleted' && payload) {
-          setClients(prev => { const next = prev.filter(c => c.id !== payload.id); saveClients(next); return next; });
-        } else if (type === 'expediteur-deleted' && payload) {
-          setExpediteurs(prev => { const next = prev.filter(e => e.id !== payload.id); saveExpediteurs(next); return next; });
-        } else if (type === 'full' && payload) {
-          applyRemoteState(payload);
+          // Démarrer SSE APRÈS le pull initial pour éviter les doublons
+          if (syncEnabled && !cancelled) {
+            unsub = subscribeSSE(
+            serverUrl,
+            (data) => {
+              const { type, payload } = data;
+              if (type === 'session' || type === 'session-deleted' || type === 'article' || type === 'client' || type === 'expediteur' || type === 'article-deleted' || type === 'client-deleted' || type === 'expediteur-deleted' || type === 'full') {
+                setLastSyncAt(Date.now());
+              }
+              if (type === 'session' && payload) {
+                setSessions(prev => {
+                  const idx = prev.findIndex((s) => s.id === payload.id);
+                  if (idx < 0) {
+                    const next = [payload, ...prev];
+                    saveSessions(next);
+                    return next;
+                  }
+                  const local = prev[idx];
+                  const pair = mergeSessionData(local, payload);
+                  const merged = {
+                    ...payload,
+                    ...local,
+                    invoiceItems: pair.invoiceItems,
+                    scannedItems: pair.scannedItems,
+                    colis: pair.colis,
+                  };
+                  const next = prev.map((s) => (s.id === payload.id ? merged : s));
+                  saveSessions(next);
+                  if (activeSessionIdRef.current === payload.id) {
+                    mirrorPendingRef.current = true;
+                  }
+                  return next;
+                });
+              } else if (type === 'session-deleted' && payload) {
+                setSessions(prev => {
+                  const next = prev.filter((s) => s.id !== payload.id);
+                  saveSessions(next);
+                  return next;
+                });
+                if (activeSessionIdRef.current === payload.id) {
+                  setView('SESSION_LIST');
+                  setActiveSessionId(null);
+                  saveActiveSessionId(null);
+                }
+              } else if (type === 'article' && payload) {
+                setArticles((prev) => { const next = mergeById(prev, [payload]); saveArticles(next); return next; });
+              } else if (type === 'client' && payload) {
+                setClients((prev) => { const next = mergeById(prev, [payload]); saveClients(next); return next; });
+              } else if (type === 'expediteur' && payload) {
+                setExpediteurs((prev) => { const next = mergeById(prev, [payload]); saveExpediteurs(next); return next; });
+              } else if (type === 'article-deleted' && payload) {
+                setArticles(prev => { const next = prev.filter(a => a.id !== payload.id); saveArticles(next); return next; });
+              } else if (type === 'client-deleted' && payload) {
+                setClients(prev => { const next = prev.filter(c => c.id !== payload.id); saveClients(next); return next; });
+              } else if (type === 'expediteur-deleted' && payload) {
+                setExpediteurs(prev => { const next = prev.filter(e => e.id !== payload.id); saveExpediteurs(next); return next; });
+              } else if (type === 'full' && payload) {
+                applyRemoteState(payload);
+              }
+            },
+            {
+              clientId: clientIdRef.current,
+              onStatus: (connected) => setSyncConnected(connected),
+              onReconnect: () => {
+                flushNow().then(async () => {
+                  const remote = await pullState(serverUrl);
+                  if (remote) applyRemoteState(remote);
+                });
+              },
+              onResume: () => {
+                flushNow().then(async () => {
+                  const remote = await pullState(serverUrl);
+                  if (remote) applyRemoteState(remote);
+                });
+              },
+            }
+          );
         }
-      },
-      {
-        clientId: clientIdRef.current,
-        onStatus: (connected) => setSyncConnected(connected),
-        onReconnect: () => {
-          // Au rétablissement de la connexion : renvoyer les données en attente
-          // puis re-pull pour réconcilier l'état.
-          flushNow().then(async () => {
-            const remote = await pullState(serverUrl);
-            if (remote) applyRemoteState(remote);
-          });
-        },
-        onResume: () => {
-          // Reprise depuis foreground (Capacitor) : flush + re-pull immédiat
-          flushNow().then(async () => {
-            const remote = await pullState(serverUrl);
-            if (remote) applyRemoteState(remote);
-          });
-        },
-      }
-    );
-    return unsub;
-  }, [syncEnabled, serverUrl, applyRemoteState]);
+      })();
+      return () => {
+        cancelled = true;
+        if (unsub) unsub();
+      };
+    }, []); // Une seule fois au montage
 
-  // Miroir : copie les données distantes fusionnées dans l'écran de session actif
+  // Miroir : copie les donn�es distantes fusionn�es dans l'�cran de session actif
   useEffect(() => {
     if (!mirrorPendingRef.current) return;
     mirrorPendingRef.current = false;
@@ -446,7 +489,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     setColisMap(s.colis || {});
   }, [sessions, activeSessionId]);
 
-  // Persistence locale (TOUJOURS, même si sync désactivée)
+  // Persistence locale (TOUJOURS, m�me si sync d�sactiv�e)
   useEffect(() => {
     if (!hasMountedRef.current) { hasMountedRef.current = true; return; }
     if (!viewDirtyRef.current) return;
@@ -462,7 +505,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     broadcastLocalSync({ type: 'session', payload: { id: activeSessionId, ...updated } });
   }, [activeSessionId, invoiceItems, scannedItems, colisMap, paletteStates, sessions]);
 
-  // Push serveur (uniquement si sync activée)
+  // Push serveur (uniquement si sync activ�e)
   useEffect(() => {
     if (!syncEnabled || !activeSessionId) return;
     if (!syncPendingRef.current) return;
@@ -473,7 +516,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     flushNow();
   }, [syncEnabled, serverUrl, activeSessionId, sessions]);
 
-  // Push vers le serveur via la file séquentielle (aucune perte même en rafale)
+  // Push vers le serveur via la file s�quentielle (aucune perte m�me en rafale)
   const schedulePush = useCallback(
     (type: 'session' | 'article' | 'client' | 'expediteur' | 'session-deleted' | 'article-deleted' | 'client-deleted' | 'expediteur-deleted', payload: any) => {
       if (!syncEnabled) return;
@@ -505,14 +548,14 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     }
   }, [activeSessionId, sessions]);
 
-  // Persiste le choix de palette localement (sessionStorage, propre Ã  cet appareil/poste)
+  // Persiste le choix de palette localement (sessionStorage, propre à cet appareil/poste)
   useEffect(() => {
     if (activeSessionId) {
       savePersistedPalette(activeSessionId, currentPalette);
     }
   }, [currentPalette, activeSessionId]);
 
-  // Ref miroir de l'id actif (accessible dans les callbacks SSE sans dépendance)
+  // Ref miroir de l'id actif (accessible dans les callbacks SSE sans d�pendance)
   useEffect(() => {
     activeSessionIdRef.current = activeSessionId;
     if (!activeSessionId) viewDirtyRef.current = false;
@@ -615,8 +658,8 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
   const isClosed = !!activeSession?.closed;
 
   // -- LOGIC: Reconciliation --
-  // La quantité effective d'une ligne est la quantité scannée, sauf si les colis
-  // ont été modifiés manuellement (nb colis ï¿½ qté/colis) : c'est alors la quantité
+  // La quantit� effective d'une ligne est la quantit� scann�e, sauf si les colis
+  // ont �t� modifi�s manuellement (nb colis � qt�/colis) : c'est alors la quantit�
   // des colis qui fait foi, ce qui peut faire changer le statut (MATCH/PARTIAL/...).
   const reconciliationData = useMemo(() => {
     const qtyByKey = new Map<string, number>();
@@ -674,7 +717,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
   const missingCount = useMemo(() => reconciliationData.filter(r => r.status === 'MISSING').length, [reconciliationData]);
   const distinctPalettes = useMemo(() => new Set(scannedItems.map(i => i.paletteId).filter(Boolean)).size, [scannedItems]);
 
-  // -- LOGIC: New KPI ï¿½ article-count-based progression --
+  // -- LOGIC: New KPI � article-count-based progression --
   const totalArticleCount = useMemo(() => invoiceItems.length, [invoiceItems]);
   const closedArticleCount = useMemo(
     () => reconciliationData.filter(r => r.status === 'MATCH' || r.status === 'EXTRA').length,
@@ -692,15 +735,15 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
   const scannedPaletteCount = distinctPalettes;
   const progress = totalArticleCount > 0 ? Math.round((closedArticleCount / totalArticleCount) * 100) : 0;
 
-  // -- LOGIC: Palettes définies pour la session (PAL-001 â¬¦ PAL-0NN) --
-  // Le nombre de palettes est fixé Ã  la création/modification de la session :
+  // -- LOGIC: Palettes d�finies pour la session (PAL-001 ⬦ PAL-0NN) --
+  // Le nombre de palettes est fix� à la cr�ation/modification de la session :
   // impossible d'en utiliser plus que ce nombre.
   const paletteList = useMemo(() => {
     const count = activeSession?.paletteCount || Math.max(1, distinctPalettes);
     return Array.from({ length: count }, (_, i) => `PAL-${String(i + 1).padStart(3, '0')}`);
   }, [activeSession?.paletteCount, distinctPalettes]);
 
-  // Colis (étiquettes) regroupés par ligne (code câble + nÂ° ordre)
+  // Colis (�tiquettes) regroup�s par ligne (code c�ble + n° ordre)
   const colisByRow = useMemo(() => {
     const result: Record<string, ColisGroupLine[]> = {};
     computeColisGroups(scannedItems).forEach(g => {
@@ -711,19 +754,19 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     return result;
   }, [scannedItems]);
 
-  // -- LOGIC: Colis de la palette Ã  imprimer (scannés + modifications manuelles synchronisées) --
-  // Regroupe les lignes de même article, même NÂ° d'ordre et même quantité par colis.
-  // Chaque groupe produit une seule ligne agrégée:
-  //  - nbColis = nombre de colis accumulés
-  //  - qtyPerColis = quantité unitaire par colis
-  //  - totalQty = nbColis ï¿½ qtyPerColis
-  // Tous les types de codes sont conservés tels quels (aucune conversion) :
-  //  - codes présents dans le catalogue articles : désignation + poids
-  //  - codes non référencés (article non étiqueté / code d'un autre type) : affichés quand même, poids '-'
-  // Les lignes de colisage manuelles sont prises en compte dans tous les états :
-  //  - sans palette : appliquées Ã  toutes les palettes (anciennes saisies)
-  //  - avec palette : appliquées uniquement Ã  la palette imprimée
-  //  - ajoutées pour un code/ordre sans étiquette scannée dans la palette : ajoutées quand même
+  // -- LOGIC: Colis de la palette à imprimer (scann�s + modifications manuelles synchronis�es) --
+  // Regroupe les lignes de m�me article, m�me N° d'ordre et m�me quantit� par colis.
+  // Chaque groupe produit une seule ligne agr�g�e:
+  //  - nbColis = nombre de colis accumul�s
+  //  - qtyPerColis = quantit� unitaire par colis
+  //  - totalQty = nbColis � qtyPerColis
+  // Tous les types de codes sont conserv�s tels quels (aucune conversion) :
+  //  - codes pr�sents dans le catalogue articles : d�signation + poids
+  //  - codes non r�f�renc�s (article non �tiquet� / code d'un autre type) : affich�s quand m�me, poids '-'
+  // Les lignes de colisage manuelles sont prises en compte dans tous les �tats :
+  //  - sans palette : appliqu�es à toutes les palettes (anciennes saisies)
+  //  - avec palette : appliqu�es uniquement à la palette imprim�e
+  //  - ajout�es pour un code/ordre sans �tiquette scann�e dans la palette : ajout�es quand m�me
   const colisDetailForPalette = useCallback((paletteId: string): { cableCode: string; orderNumber: string; qtyPerColis: number; nbColis: number; totalQty: number }[] => {
     const base = scannedItems.filter(s => s.paletteId === paletteId);
     const manualByKey = new Map<string, ColisGroupLine[]>();
@@ -732,7 +775,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
       if (applicable.length > 0) manualByKey.set(key, applicable);
     });
 
-    // Collecte préalable des lignes scannées non remplacées par une saisie manuelle
+    // Collecte pr�alable des lignes scann�es non remplac�es par une saisie manuelle
     const scannedRows: { cableCode: string; orderNumber: string; qtyPerColis: number; nbColis: number }[] = [];
     base.forEach(s => {
       const key = `${s.cableCode}-${s.orderNumber}`;
@@ -740,7 +783,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
       scannedRows.push({ cableCode: s.cableCode, orderNumber: s.orderNumber, qtyPerColis: s.quantity, nbColis: 1 });
     });
 
-    // Collecte des lignes manuelles (remplacées ou ajoutées) : une entrée par colis déclaré
+    // Collecte des lignes manuelles (remplac�es ou ajout�es) : une entr�e par colis d�clar�
     const manualRows: { cableCode: string; orderNumber: string; qtyPerColis: number; nbColis: number }[] = [];
     manualByKey.forEach((lines, key) => {
       const idx = key.lastIndexOf('-');
@@ -752,7 +795,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
       });
     });
 
-    // Agrégation: regrouper par cableCode + orderNumber + qtyPerColis
+    // Agr�gation: regrouper par cableCode + orderNumber + qtyPerColis
     const allRows = [...scannedRows, ...manualRows];
     const groupMap = new Map<string, { cableCode: string; orderNumber: string; qtyPerColis: number; nbColis: number }>();
     allRows.forEach(r => {
@@ -774,7 +817,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     }));
   }, [scannedItems, colisMap]);
 
-  // -- HANDLERS --  // Debounce 3 secondes PAR ï¿½0TIQUETTE (même cableCode + orderNumber)
+  // -- HANDLERS --  // Debounce 3 secondes PAR �0TIQUETTE (m�me cableCode + orderNumber)
   const handleScan = useCallback((barcodeString: string) => {
     if (isClosed) return;
 
@@ -782,7 +825,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
 
     // Bloquer si palette = "TOUTES" ou vide
     if (!currentPalette || currentPalette === ALL_PALETTES) {
-      showAlert('Veuillez sélectionner une palette pour activer le scan.');
+      showAlert('Veuillez s�lectionner une palette pour activer le scan.');
       return;
     }
     viewDirtyRef.current = true;
@@ -791,7 +834,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     const lowerBarcode = barcodeString.toLowerCase();
     if (lowerBarcode.includes('msamtphone') || lowerBarcode.includes('douchiette android')) {
      // Extract parts for the special invoice model
-     // NEW FORMAT: cable;qty;order  (le Â« ; Â» est le SEUL séparateur)
+     // NEW FORMAT: cable;qty;order  (le « ; » est le SEUL s�parateur)
      const specialParse = parseBarcodeString(barcodeString);
      const cable = specialParse.cableCode;
      const order = specialParse.orderNumber;
@@ -816,23 +859,23 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
           timestamp: new Date(now)
         };
         setScannedItems(prev => [newItem, ...prev]);
-        // Mettre Ã  jour lastScanAt sur la session active
+        // Mettre à jour lastScanAt sur la session active
         if (activeSessionId) {
           setSessions(prev => prev.map(s => 
             s.id === activeSessionId ? { ...s, lastScanAt: now } : s
           ));
         }
       }
-      // Feedback haptique + sonore (scan autorisé et stocké)
+      // Feedback haptique + sonore (scan autoris� et stock�)
       triggerScanFeedback();
       return;
     }
 
     // Normal processing
-    // NOUVEAU FORMAT: CodeCable;Quantité;NuméroOrdre
-    // (quantité en 2e position, numéro d'ordre en 3e)
-    // Utilise le parseur partagé: seul Â« ; Â» sépare code, quantité et numéro d'ordre.
-    // Les caractères spéciaux (-, /, ., _, *, etc.) dans le code câble sont conservés.
+    // NOUVEAU FORMAT: CodeCable;Quantit�;Num�roOrdre
+    // (quantit� en 2e position, num�ro d'ordre en 3e)
+    // Utilise le parseur partag�: seul « ; » s�pare code, quantit� et num�ro d'ordre.
+    // Les caract�res sp�ciaux (-, /, ., _, *, etc.) dans le code c�ble sont conserv�s.
     const parsed = parseBarcodeString(barcodeString);
 
     // Extraire les infos du scan actuel
@@ -842,11 +885,11 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     const isValidFormat = parsed.isValidFormat;
 
     if (!isValidFormat) {
-      showAlert("Format de code barre invalide. Attendu: CodeCable;Quantité;NuméroOrdre");
+      showAlert("Format de code barre invalide. Attendu: CodeCable;Quantit�;Num�roOrdre");
       return;
     }
 
-    // Mode rafale: aucun debounce, aucune confirmation ï¿½ ajout immédiat
+    // Mode rafale: aucun debounce, aucune confirmation � ajout imm�diat
     // Ajouter le scan
     const newItem: ScannedItem = {
       id: nextScanId(),
@@ -859,10 +902,10 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     };
     setScannedItems(prev => [newItem, ...prev]);
     
-    // Feedback haptique + sonore (scan autorisé et stocké)
+    // Feedback haptique + sonore (scan autoris� et stock�)
     triggerScanFeedback();
     
-    // Mettre Ã  jour lastScanAt sur la session active
+    // Mettre à jour lastScanAt sur la session active
     if (activeSessionId) {
       setSessions(prev => prev.map(s => 
         s.id === activeSessionId ? { ...s, lastScanAt: now } : s
@@ -937,7 +980,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
       setColisMap(prev => { const next = { ...prev }; delete next[rowKey]; return next; });
       broadcastLocalSync({ type: 'session', payload: { id: activeSessionId, removedScans: removedIds, removedColisKey: rowKey } });
     } else {
-      // Ligne de facture : suppression de la ligne (prune pour éviter la résurrection)
+      // Ligne de facture : suppression de la ligne (prune pour �viter la r�surrection)
       if (activeSessionId) addSessionPrunes(activeSessionId, [], [row.item.id]);
       setInvoiceItems(prev => prev.filter(inv => inv.id !== row.item.id));
       setColisMap(prev => { const next = { ...prev }; delete next[rowKey]; return next; });
@@ -1030,7 +1073,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     }
   };
 
-  // -- CRUD ENTITï¿½0S : modification / suppression (persistance locale + synchro) --
+  // -- CRUD ENTIT�0S : modification / suppression (persistance locale + synchro) --
   const handleUpdateArticle = (article: Article) => {
     setArticles(prev => {
       const next = prev.map(a => (a.id === article.id ? article : a));
@@ -1085,19 +1128,23 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     schedulePush('expediteur-deleted', { id });
   };
 
-  // -- AJOUT MANUEL D'ARTICLE (créé une ligne facture + un scan) --
-  // Synchronisation temps réel ajoutée pour toutes les modifications
+  // -- AJOUT MANUEL D'ARTICLE (cr�� une ligne facture + un scan) --
+  // Synchronisation temps r�el ajout�e pour toutes les modifications
   const handleManualAddItem = useCallback((cableCode: string, quantity: number, orderNumber: string, paletteId: string) => {
     if (isClosed) return;
     viewDirtyRef.current = true;
     const invId = `MAN-${Date.now()}-${cableCode}-${orderNumber}`;
+
+    // Add invoice line
     setInvoiceItems(prev => {
       if (prev.some(i => i.id === invId)) return prev;
       return [...prev, { id: invId, cableCode, orderNumber, expectedQuantity: quantity }];
     });
 
+    // Determine effective palette (use passed paletteId or current active palette)
     const effectivePaletteId = paletteId && paletteId !== '' ? paletteId : (currentPalette && currentPalette !== ALL_PALETTES ? currentPalette : null);
-    
+
+    // Create scanned item
     const newScannedItem: ScannedItem = {
       id: nextScanId(),
       originalBarcode: `${cableCode};${quantity};${orderNumber}`,
@@ -1107,16 +1154,66 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
       paletteId: effectivePaletteId,
       timestamp: new Date(),
     };
+
+    // Add scanned item
     setScannedItems(prev => [newScannedItem, ...prev]);
+
+    // Auto-transition palette state if needed
+    if (effectivePaletteId && activeSessionId) {
+      const currentState = paletteStates[effectivePaletteId];
+      if (!currentState || currentState === 'NON_SCANNE') {
+        sync.updateSession(activeSessionId, {
+          paletteStates: { ...paletteStates, [effectivePaletteId]: 'EN_COURS' as PaletteState },
+        });
+      }
+    }
+
+    // Broadcast local sync event with full session context
     broadcastLocalSync({ type: 'session', payload: { id: activeSessionId, newItemId: invId, newScan: newScannedItem } });
   }, [isClosed, currentPalette, activeSessionId]);
 
   const handleUpdateColis = useCallback((key: string, lines: ColisGroupLine[]) => {
     if (isClosed || !activeSessionId) return;
     viewDirtyRef.current = true;
-    setColisMap(prev => ({ ...prev, [key]: lines }));
-    // Sync to server via SyncContext
-    sync.updateSession(activeSessionId, { colis: { ...colisMap, [key]: lines } });
+
+    // Update colisMap with functional approach
+    setColisMap(prev => {
+      if (!prev[key]) return prev;
+      const newColisMap = { ...prev };
+      // Detect removed lines (quantity 0 or missing) and handle LIFO reduction
+      const currentLines = prev[key];
+      const newLines = lines || [];
+      const removedKeys = new Set(currentLines.map(l => l.id));
+      newLines.forEach(l => removedKeys.delete(l.id));
+
+      // Apply LIFO reduction for removed items
+      removedKeys.forEach(removedId => {
+        const removedLine = currentLines.find(l => l.id === removedId);
+        if (removedLine) {
+          const qtyToReduce = removedLine.qtyPerColis || 1;
+          reduceScansByQty(activeSessionId, key, qtyToReduce);
+          addSessionPrunes(activeSessionId, [], [], [removedId]);
+        }
+      });
+
+      newColisMap[key] = newLines;
+      return newColisMap;
+    });
+
+    // Get current session state for sync
+    const currentSession = sessionsRef.current.find(s => s.id === activeSessionId);
+    if (!currentSession) return;
+
+    // Build full session payload including colisMap, scannedItems, paletteStates
+    const fullSession = {
+      ...currentSession,
+      colis: { ...colisMap, [key]: lines },
+      scannedItems: currentSession.scannedItems || [],
+      paletteStates: currentSession.paletteStates || {},
+    };
+
+    // Sync the full session state
+    sync.updateSession(activeSessionId, fullSession);
   }, [isClosed, activeSessionId, colisMap, sync]);
 
   const handleAssignPalette = useCallback((key: string, qtyPerColis: number, palette: string) => {
@@ -1154,7 +1251,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
 
   const handlePrintPalette = async () => {
     if (!currentPalette || currentPalette === ALL_PALETTES) {
-      showAlert('Saisissez d\'abord un numéro de palette (autre que Â« Tous Â»).');
+      showAlert('Saisissez d\'abord un num�ro de palette (autre que « Tous »).');
       return;
     }
     setPrintPalette(currentPalette);
@@ -1196,7 +1293,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
 
   const backToList = () => {
     if (activeSessionId) {
-      // Persiste et pousse la session avant de quitter l'écran (aucun scan perdu)
+      // Persiste et pousse la session avant de quitter l'�cran (aucun scan perdu)
       const cur = sessions.find((s) => s.id === activeSessionId);
       if (cur) {
         const updated = {
@@ -1219,9 +1316,9 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     saveActiveSessionId(null);
   };
 
-  // -- NAVIGATION MOBILE (écran d'accueil + barre du bas) --
+  // -- NAVIGATION MOBILE (�cran d'accueil + barre du bas) --
 
-  // Bouton Â« Retour Â» : ferme sessions/modales et revient au menu principal (HOME)
+  // Bouton « Retour » : ferme sessions/modales et revient au menu principal (HOME)
   const handleMenuReturn = useCallback(() => {
     if (view === 'SESSION') backToList();
     else {
@@ -1255,7 +1352,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
     setView('SCAN_LIST');
   };
 
-  // Ouvre la dernière session avec activité de scan (depuis menu Home ou barre Scan)
+  // Ouvre la derni�re session avec activit� de scan (depuis menu Home ou barre Scan)
   const openScanFromMenu = () => {
     if (activeSessionId) {
       setView('SESSION');
@@ -1268,23 +1365,23 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
         setView('SESSION');
       } else {
         goSessions();
-        showAlert('Ouvrez une session de livraison pour scanner (aucune session avec activité de scan).');
+        showAlert('Ouvrez une session de livraison pour scanner (aucune session avec activit� de scan).');
       }
     }
   };
 
   const handleLockSession = () => {
     if (view !== 'SESSION' || !activeSession) {
-      showAlert('Ouvrez d\'abord une session pour la clôturer.');
+      showAlert('Ouvrez d\'abord une session pour la cl�turer.');
       return;
     }
     showAlert(
-      `Clôturer la session de livraison de ${activeSession.client} ?`,
+      `Cl�turer la session de livraison de ${activeSession.client} ?`,
       {
         type: 'warning',
         actions: [
           { label: 'Annuler', style: 'secondary', action: () => {} },
-          { label: 'Clôturer', style: 'primary', action: () => handleCloseSession(activeSession.id) },
+          { label: 'Cl�turer', style: 'primary', action: () => handleCloseSession(activeSession.id) },
         ],
       }
     );
@@ -1322,7 +1419,7 @@ const [showSettings, setShowSettings] = useState<boolean>(false);
               const remote = await pullState(serverUrl);
               if (remote) {
                 applyRemoteState(remote);
-                showAlert('Données tirées du serveur', { type: 'info' });
+                showAlert('Donn�es tir�es du serveur', { type: 'info' });
               } else {
                 showAlert('Impossible de joindre le serveur', { type: 'warning' });
               }
@@ -1425,7 +1522,7 @@ const sessionListView = (
               const remote = await pullState(serverUrl);
               if (remote) {
                 applyRemoteState(remote);
-                showAlert('Données tirées du serveur', { type: 'info' });
+                showAlert('Donn�es tir�es du serveur', { type: 'info' });
               } else {
                 showAlert('Impossible de joindre le serveur', { type: 'warning' });
               }
@@ -1505,7 +1602,7 @@ const sessionListView = (
             else if (nav === 'DASHBOARD') goHome();
             else if (nav === 'PARAMETRES') setShowSettings(true);
             else if (nav === 'INVENTORY') setShowArticles(true);
-            else if (nav === 'REPORTS') showAlert('Module Rapports Ã  bientôt disponible.');
+            else if (nav === 'REPORTS') showAlert('Module Rapports à bient�t disponible.');
           }}
 onNewScan={() => {
             if (activeSessionId) {
@@ -1538,7 +1635,7 @@ onNewScan={() => {
     );
   }
 
-  // SCAN_LIST : liste des sessions non clôturées / en cours (pour scanner)
+  // SCAN_LIST : liste des sessions non cl�tur�es / en cours (pour scanner)
   if (view === 'SCAN_LIST') {
     const openSessions = sessions.filter(s => !s.closed);
     const scanListView = (
@@ -1598,7 +1695,7 @@ onNewScan={() => {
               const remote = await pullState(serverUrl);
               if (remote) {
                 applyRemoteState(remote);
-                showAlert('Données tirées du serveur', { type: 'info' });
+                showAlert('Donn�es tir�es du serveur', { type: 'info' });
               } else {
                 showAlert('Impossible de joindre le serveur', { type: 'warning' });
               }
@@ -1698,7 +1795,9 @@ onNewScan={() => {
   const sessionStatus = activeSession ? getSessionStatus(activeSession) : null;
   const statusMeta = sessionStatus ? SESSION_STATUS_META[sessionStatus] : null;
 
-  const handleExportPdf = () => {
+  const handleExportPdf = async () => {
+    if (!activeSession) return;
+    const { jsPDF } = await import('jspdf');
     if (!activeSession) return;
     const doc = new jsPDF({ unit: 'pt', format: 'a4' });
     const W = doc.internal.pageSize.getWidth();
@@ -1709,7 +1808,7 @@ onNewScan={() => {
     y += 22;
     doc.setFontSize(11);
     doc.setTextColor(90, 110, 140);
-    doc.text('Rapport de rapprochement Ã  Session de livraison', 40, y);
+    doc.text('Rapport de rapprochement à Session de livraison', 40, y);
     y += 28;
     doc.setFontSize(10);
     doc.setTextColor(40, 50, 70);
@@ -1720,11 +1819,11 @@ onNewScan={() => {
 
     doc.setFontSize(12);
     doc.setTextColor(11, 25, 44);
-    doc.text('Résumé', 40, y); y += 18;
+    doc.text('R�sum�', 40, y); y += 18;
     doc.setFontSize(10);
     doc.setTextColor(40, 50, 70);
-    doc.text(`Articles clôturés : ${closedArticleCount} / ${totalArticleCount} (${progress}%)    ï¿½0carts : ${errorCount}`, 40, y); y += 16;
-    doc.text(`Anomalies (partiel + manquant + surplus + ajoutés) : ${partialCount + missingCount + extraCount + addedCount}`, 40, y); y += 26;
+    doc.text(`Articles cl�tur�s : ${closedArticleCount} / ${totalArticleCount} (${progress}%)    �0carts : ${errorCount}`, 40, y); y += 16;
+    doc.text(`Anomalies (partiel + manquant + surplus + ajout�s) : ${partialCount + missingCount + extraCount + addedCount}`, 40, y); y += 26;
 
     doc.setFontSize(12);
     doc.setTextColor(11, 25, 44);
@@ -1733,7 +1832,7 @@ onNewScan={() => {
     doc.setTextColor(60, 70, 90);
     const anomalies = reconciliationData.filter(r => r.status !== 'MATCH');
     if (anomalies.length === 0) {
-      doc.text('Aucune anomalie Ã  rapprochement conforme.', 40, y);
+      doc.text('Aucune anomalie à rapprochement conforme.', 40, y);
     } else {
       anomalies.forEach(r => {
         if (y > 770) { doc.addPage(); y = 50; }
@@ -1749,9 +1848,11 @@ onNewScan={() => {
 
   const STATUS_LABEL_LOCAL: Record<string, string> = { MATCH: 'OK', MISSING: 'Manquant', PARTIAL: 'Partiel', EXTRA: 'Surplus' };
 
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
     if (!activeSession) return;
-    const header = ['Statut', 'Catégorie article', "Code câble", 'NÂ° Ordre', 'Palette numéro', 'Nb colis', 'Scanné', 'Attendu', 'écart'];
+    const XLSX = await import('xlsx');
+    if (!activeSession) return;
+    const header = ['Statut', 'Cat�gorie article', "Code c�ble", 'N° Ordre', 'Palette num�ro', 'Nb colis', 'Scann�', 'Attendu', '�cart'];
     const rows = reconciliationData.map(r => {
       const article = getArticleByCode(articles, r.item.cableCode);
       const key = `${r.item.cableCode}-${r.item.orderNumber}`;
@@ -1775,7 +1876,7 @@ onNewScan={() => {
           <button
             onClick={backToList}
             className="p-2 -ml-2 rounded-xl hover:bg-slate-100 text-slate-600 active:scale-95 transition-all"
-            aria-label="Retour Ã  la liste"
+            aria-label="Retour à la liste"
           >
             <ArrowLeft size={22} />
           </button>
@@ -1785,14 +1886,14 @@ onNewScan={() => {
             </h1>
             <p className="text-xs text-slate-500 truncate">
               {activeSession?.date}
-              {activeSession?.invoiceNumber ? ` Â· Facture ${activeSession.invoiceNumber}` : ' Â· Sans facture'}
+              {activeSession?.invoiceNumber ? ` · Facture ${activeSession.invoiceNumber}` : ' · Sans facture'}
             </p>
           </div>
         </div>
-        {/* Status badge ï¿½ always visible on all screen sizes */}
+        {/* Status badge � always visible on all screen sizes */}
         {isClosed ? (
           <span className="px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap bg-emerald-100 text-emerald-700">
-            Clôturée
+            Cl�tur�e
           </span>
         ) : (
           statusMeta && (
@@ -1808,7 +1909,7 @@ onNewScan={() => {
             <button
               onClick={() => handleReopenSession(activeSession!.id)}
               className="px-3 min-h-[44px] rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors flex items-center"
-              title="Rouvrir la session (déverrouille tous les champs)"
+              title="Rouvrir la session (d�verrouille tous les champs)"
             >
               Rouvrir
             </button>
@@ -1816,14 +1917,14 @@ onNewScan={() => {
             <button
               onClick={() => activeSession && handleCloseSession(activeSession.id)}
               className="px-3 min-h-[44px] rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold transition-colors flex items-center"
-              title="Clôturer la session (verrouille tous les champs)"
+              title="Cl�turer la session (verrouille tous les champs)"
             >
-              Clôturer
+              Cl�turer
             </button>
           )}
           {syncEnabled && lastSyncAt && (
-            <span className="text-xs text-slate-500 font-mono bg-slate-100 px-2 py-1 rounded" title="Dernière synchronisation">
-              Dernière synchro : {new Date(lastSyncAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+            <span className="text-xs text-slate-500 font-mono bg-slate-100 px-2 py-1 rounded" title="Derni�re synchronisation">
+              Derni�re synchro : {new Date(lastSyncAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
             </span>
           )}
           <button
@@ -1879,13 +1980,13 @@ onNewScan={() => {
                         onClick={() => { setShowAdminMenu(false); setShowSettings(true); }}
                         className="w-full px-4 py-3 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2"
                       >
-                        <Settings size={16} /> Paramètres
+                        <Settings size={16} /> Param�tres
                       </button>
                       <button
                         onClick={() => { setShowAdminMenu(false); handleLogout(); }}
                         className="w-full px-4 py-3 text-left text-sm font-medium text-rose-600 hover:bg-rose-50 flex items-center gap-2"
                       >
-                        <LogOut size={16} /> Déconnexion
+                        <LogOut size={16} /> D�connexion
                       </button>
                     </div>
                   )}
@@ -1894,7 +1995,7 @@ onNewScan={() => {
               <button
                 onClick={handleLogout}
                 className="px-3 min-h-[44px] rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-semibold transition-colors"
-                title="Se déconnecter"
+                title="Se d�connecter"
               >
                 Quitter
               </button>
@@ -1902,7 +2003,7 @@ onNewScan={() => {
           )}
         </div>
 
-        {/* Mobile: ï¿½9ï¿½ actions dropdown (hidden on desktop) */}
+        {/* Mobile: �9� actions dropdown (hidden on desktop) */}
         <div className="md:hidden relative">
           <button
             onClick={() => setShowActionMenu(!showActionMenu)}
@@ -1916,7 +2017,7 @@ onNewScan={() => {
             <>
               <div className="fixed inset-0 z-30" onClick={() => setShowActionMenu(false)} aria-hidden="true" />
               <div className="absolute right-0 top-full mt-2 w-56 bg-white rounded-xl shadow-lg border border-slate-200 py-1 z-50 animate-fade-in">
-                {/* Clôturer / Rouvrir */}
+                {/* Cl�turer / Rouvrir */}
                 {isClosed ? (
                   <button
                     onClick={() => { setShowActionMenu(false); handleReopenSession(activeSession!.id); }}
@@ -1929,7 +2030,7 @@ onNewScan={() => {
                     onClick={() => { setShowActionMenu(false); activeSession && handleCloseSession(activeSession.id); }}
                     className="w-full px-4 py-3 text-left text-sm font-medium text-amber-600 hover:bg-amber-50 flex items-center gap-2"
                   >
-                    Clôturer session
+                    Cl�turer session
                   </button>
                 )}
                 {/* Sync timestamp */}
@@ -1975,7 +2076,7 @@ onNewScan={() => {
                       onClick={() => { setShowActionMenu(false); setShowSettings(true); }}
                       className="w-full px-4 py-3 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2"
                     >
-                      <Settings size={16} /> Paramètres
+                      <Settings size={16} /> Param�tres
                     </button>
                   </>
                 )}
@@ -1994,7 +2095,7 @@ onNewScan={() => {
         </div>
       </header>
 
-      {/* Fenêtre Paramètres (synchro serveur + comptes utilisateurs) */}
+      {/* Fen�tre Param�tres (synchro serveur + comptes utilisateurs) */}
       {showSettings && (
         <SettingsWindow
           serverUrl={serverUrl}
@@ -2006,7 +2107,7 @@ onNewScan={() => {
             const remote = await pullState(serverUrl);
             if (remote) {
               applyRemoteState(remote);
-              showAlert('Données tirées du serveur', { type: 'info' });
+              showAlert('Donn�es tir�es du serveur', { type: 'info' });
             } else {
               showAlert('Impossible de joindre le serveur', { type: 'warning' });
             }
@@ -2030,11 +2131,11 @@ onNewScan={() => {
            scannedPaletteCount={scannedPaletteCount}
          />
 
-        {/* Palette + Scanner ï¿½ sticky on scroll */}
+        {/* Palette + Scanner � sticky on scroll */}
         <div className="sticky top-0 z-10 bg-white/95 backdrop-blur border-b border-slate-100 pb-4">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
             <div className="bg-white p-5 rounded-2xl shadow-md border border-slate-200">
-              <label className="block text-sm font-medium text-slate-700 mb-2">Numéro de Palette</label>
+              <label className="block text-sm font-medium text-slate-700 mb-2">Num�ro de Palette</label>
               <div className="flex gap-2">
                 <select
                   value={currentPalette}
@@ -2050,18 +2151,18 @@ onNewScan={() => {
                 <button
                   onClick={handlePrintPalette}
                   className="flex items-center gap-2 px-4 min-h-[44px] bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-sm font-medium transition-colors whitespace-nowrap"
-                  title="Imprimer les articles de la palette sélectionnée"
+                  title="Imprimer les articles de la palette s�lectionn�e"
                 >
                   <Printer size={16} /> Imprimer
                 </button>
               </div>
-              <p className="mt-2 text-xs text-slate-500">{isClosed ? 'Session clôturée - palette verrouillée.' : 'Choisissez une palette parmi celles définies pour cette session.'}</p>
+              <p className="mt-2 text-xs text-slate-500">{isClosed ? 'Session cl�tur�e - palette verrouill�e.' : 'Choisissez une palette parmi celles d�finies pour cette session.'}</p>
             </div>
             <BarcodeScanner onScan={handleScan} disabled={!currentPalette || currentPalette === ALL_PALETTES || isClosed || !can(currentUser, 'SCAN_ARTICLES')} onManualAddClick={() => setManualFormOpen(true)} onShowHistory={() => setHistoryOpen(true)} />
           </div>
         </div>
 
-        {/* Détail du Rapprochement */}
+        {/* D�tail du Rapprochement */}
         <ReconciliationTable
           data={reconciliationData}
           articles={articles}
@@ -2095,7 +2196,7 @@ onNewScan={() => {
         />
       </main>
 
-      {/* Zone d'impression palette - format Â« Liste de colisage Â» joint */}
+      {/* Zone d'impression palette - format « Liste de colisage » joint */}
       {printPalette && (() => {
          const rows = colisDetailForPalette(printPalette);
          const totColis = rows.reduce((a, r) => a + r.nbColis, 0);
@@ -2116,7 +2217,7 @@ onNewScan={() => {
            <div id="print-area" className="hidden print:block">
              <div className="p-8 text-slate-900">
                 <div className="text-center mb-6">
-                 <h1 className="text-3xl font-bold">PALETTE NÂ° {printPalette.replace(/^PAL-/, '')}</h1>
+                 <h1 className="text-3xl font-bold">PALETTE N° {printPalette.replace(/^PAL-/, '')}</h1>
                 </div>
 
                 <table className="w-full border-collapse mb-4 text-sm">
@@ -2124,11 +2225,11 @@ onNewScan={() => {
                     <tr>
                       <td className={`${th} w-1/2 align-top`}>
                         <span className="font-bold uppercase">REFERENCE FACTURE:</span>&nbsp;
-                        <span className="font-medium">{activeSession?.invoiceNumber || 'Ã '}</span>
+                        <span className="font-medium">{activeSession?.invoiceNumber || 'à'}</span>
                         <div className="mt-2">
                           <span className="font-bold uppercase">DESTINATAIRE/DESTINATARIO</span>
                           <div className="mt-1">
-                            <p className="font-semibold">{activeSession?.client || 'Ã '}</p>
+                            <p className="font-semibold">{activeSession?.client || 'à'}</p>
                             <p>{destinataire?.address || ''}</p>
                             <p>{destinataire?.city || ''}</p>
                             {destinataire?.phone && <p>{destinataire.phone}</p>}
@@ -2137,11 +2238,11 @@ onNewScan={() => {
                      </td>
                      <td className={`${th} w-1/2 align-top`}>
                        <div>
-                         <span className="font-bold uppercase">PRÉPARER PAR</span>
-                         <p className="mt-0.5 font-medium">{printPrepareBy || 'â¬¦'}</p>
+                         <span className="font-bold uppercase">PR�PARER PAR</span>
+                         <p className="mt-0.5 font-medium">{printPrepareBy || '⬦'}</p>
                        </div>
                        <div className="mt-2">
-                         <span className="font-bold uppercase">EXPÉDITEUR/METTENTE</span>
+                         <span className="font-bold uppercase">EXP�DITEUR/METTENTE</span>
                          <p className="mt-0.5">{sender}</p>
                        </div>
                        <div className="mt-2 text-right">
@@ -2157,23 +2258,23 @@ onNewScan={() => {
                    <tr className="bg-slate-100">
                      <th className={`${th} text-left`}>
                        <span className="block font-bold text-xs uppercase">Riferimento</span>
-                       <span className="block text-xs">Référence</span>
+                       <span className="block text-xs">R�f�rence</span>
                      </th>
                      <th className={`${th} text-center`}>
-                       <span className="block font-bold text-xs uppercase">NÂ° Colli</span>
-                       <span className="block text-xs">NÂ° Colis</span>
+                       <span className="block font-bold text-xs uppercase">N° Colli</span>
+                       <span className="block text-xs">N° Colis</span>
                      </th>
                      <th className={`${th} text-center`}>
                        <span className="block font-bold text-xs uppercase">Q.ta per collo</span>
                        <span className="block text-xs">Qte.par colis</span>
                      </th>
                      <th className={`${th} text-center`}>
-                       <span className="block font-bold text-xs uppercase">Q.tÃ  Total</span>
+                       <span className="block font-bold text-xs uppercase">Q.tà Total</span>
                        <span className="block text-xs">Qte Total</span>
                      </th>
                      <th className={`${th} text-center`}>
                        <span className="block font-bold text-xs uppercase">Numero Ordine</span>
-                       <span className="block text-xs">NÂ° commande</span>
+                       <span className="block text-xs">N° commande</span>
                      </th>
                      <th className={`${th} text-right`}>
                        <span className="block font-bold text-xs uppercase">Peso</span>
@@ -2191,7 +2292,7 @@ onNewScan={() => {
                          <td className={`${th} font-mono font-semibold`}>
                            {r.cableCode}
                            <span className="block text-[10px] font-normal text-slate-500">
-                             {article ? article.designation : 'Code non référencé'}
+                             {article ? article.designation : 'Code non r�f�renc�'}
                            </span>
                          </td>
                          <td className={`${th} text-center`}>{r.nbColis}</td>
@@ -2206,7 +2307,7 @@ onNewScan={() => {
                      <td className={`${th} text-right font-bold uppercase`} colSpan={2}>Totaux</td>
                      <td className={`${th} text-center font-bold`}>{totColis}</td>
                      <td className={`${th} text-center font-bold`}>{totQty}</td>
-                     <td className={`${th} text-center`}>ï¿½</td>
+                     <td className={`${th} text-center`}>�</td>
                      <td className={`${th} text-right font-bold`}>{totPoids.toLocaleString('fr-FR', { minimumFractionDigits: 3 })}</td>
                    </tr>
                  </tbody>
@@ -2221,7 +2322,7 @@ onNewScan={() => {
          );
        })()}
 
-      {/* Barre de navigation mobile en bas (Menu Principal / Session / Scan) Ã  Historique DANS la session */}
+      {/* Barre de navigation mobile en bas (Menu Principal / Session / Scan) à Historique DANS la session */}
       {isMobile && (
         <BottomNavBar
           active="SESSION_LIST"

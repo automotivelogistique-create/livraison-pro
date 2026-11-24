@@ -2,22 +2,18 @@ import React, { useState, useEffect } from 'react';
 import { X, Zap, Check, HelpCircle, Search, Server, Smartphone } from 'lucide-react';
 import { checkServerHealth, normalizeServerUrl, autoDetectServerUrl } from '../services/sync';
 import { QRCodeSVG as QRCode } from 'qrcode.react';
+import { useSyncStatus } from '../services/SyncContext';
 
 interface QuickSyncModalProps {
-  serverUrl: string;
-  syncEnabled: boolean;
-  syncConnected: boolean;
   onSave: (url: string, enabled: boolean) => void;
   onClose: () => void;
 }
 
 export const QuickSyncModal: React.FC<QuickSyncModalProps> = ({
-  serverUrl,
-  syncEnabled,
-  syncConnected,
   onSave,
   onClose,
 }) => {
+  const { serverUrl, syncEnabled, syncConnected } = useSyncStatus();
   const [urlInput, setUrlInput] = useState(serverUrl);
   const [enabled, setEnabled] = useState(syncEnabled);
   const [showHelp, setShowHelp] = useState(false);

@@ -8,13 +8,11 @@ import {
   changePassword,
   User,
 } from '../services/auth';
-import { pullState, checkServerHealth, normalizeServerUrl } from '../services/sync';
+import { pullState, checkServerHealth, normalizeServerUrl, autoDetectServerUrl } from '../services/sync';
 import { getCompanyName, setCompanyName } from '../services/settings';
+import { useSyncStatus } from '../services/SyncContext';
 
 interface Props {
-  serverUrl: string;
-  syncEnabled: boolean;
-  syncConnected: boolean;
   onSaveServer: (url: string) => void;
   onToggleSync: (on: boolean) => void;
   onPullNow: () => void;
@@ -22,14 +20,12 @@ interface Props {
 }
 
 export function SettingsWindow({
-  serverUrl,
-  syncEnabled,
-  syncConnected,
   onSaveServer,
   onToggleSync,
   onPullNow,
   onClose,
 }: Props) {
+  const { serverUrl, syncEnabled, syncConnected } = useSyncStatus();
   const { showAlert } = useAlertDialog();
   // --- Section Entreprise ---
   const [companyName, setCompanyNameState] = useState(getCompanyName());
@@ -38,6 +34,7 @@ export function SettingsWindow({
   const [saved, setSaved] = useState(false);
   const [testState, setTestState] = useState<{ status: 'idle' | 'testing' | 'ok' | 'fail'; latencyMs?: number; db?: string; error?: string }>({ status: 'idle' });
   const [showHelp, setShowHelp] = useState(false);
+  const [autoDetectState, setAutoDetectState] = useState<'idle' | 'scanning' | 'ok' | 'fail'>('idle');
 
   // --- Section Comptes ---
   const [users, setUsers] = useState<User[]>(() => getUsers());
@@ -72,6 +69,27 @@ export function SettingsWindow({
       setTestState({ status: 'ok', latencyMs: r.latencyMs, db: r.db });
     } else {
       setTestState({ status: 'fail', latencyMs: r.latencyMs, error: r.error });
+    }
+  };
+
+  const handleAutoDetect = async () => {
+    setAutoDetectState('scanning');
+    try {
+      const url = await autoDetectServerUrl(true); // fullScan = true
+      if (url) {
+        setDraftUrl(url);
+        onSaveServer(url);
+        setAutoDetectState('ok');
+        // Trigger pull to sync all data
+        onPullNow();
+        setTimeout(() => setAutoDetectState('idle'), 3000);
+      } else {
+        setAutoDetectState('fail');
+        setTimeout(() => setAutoDetectState('idle'), 3000);
+      }
+    } catch {
+      setAutoDetectState('fail');
+      setTimeout(() => setAutoDetectState('idle'), 3000);
     }
   };
 
@@ -188,6 +206,15 @@ export function SettingsWindow({
               <Zap size={15} />
               {testState.status === 'testing' ? 'Test…' : 'Tester'}
             </button>
+            <button
+              onClick={handleAutoDetect}
+              disabled={autoDetectState === 'scanning'}
+              className="px-3 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-sm font-semibold flex items-center gap-1.5"
+              title="Scanner le réseau pour détecter le serveur automatiquement (WebRTC + sous-réseau)"
+            >
+              <Zap size={15} />
+              {autoDetectState === 'scanning' ? 'Scan…' : 'Scanner'}
+            </button>
           </div>
 
           {testState.status === 'ok' && (
@@ -202,6 +229,20 @@ export function SettingsWindow({
               <span className="inline-block w-2.5 h-2.5 rounded-full bg-red-500"></span>
               <span className="text-red-700 font-medium">Serveur injoignable</span>
               <span className="text-red-600 text-xs ml-auto truncate max-w-[55%]">{testState.error || 'Erreur inconnue'}</span>
+            </div>
+          )}
+          {autoDetectState === 'ok' && (
+            <div className="flex items-center gap-2 text-sm mb-3 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+              <span className="inline-block w-2.5 h-2.5 rounded-full bg-amber-500"></span>
+              <span className="text-amber-700 font-medium">Serveur détecté automatiquement</span>
+              <span className="text-amber-600 text-xs ml-auto">URL appliquée et synchronisation lancée</span>
+            </div>
+          )}
+          {autoDetectState === 'fail' && (
+            <div className="flex items-center gap-2 text-sm mb-3 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+              <span className="inline-block w-2.5 h-2.5 rounded-full bg-red-500"></span>
+              <span className="text-red-700 font-medium">Aucun serveur trouvé</span>
+              <span className="text-red-600 text-xs ml-auto">Vérifiez le réseau / pare-feu / port 3025</span>
             </div>
           )}
 

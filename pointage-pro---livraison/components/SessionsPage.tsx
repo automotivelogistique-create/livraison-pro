@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { Plus, Menu, X, Truck, Settings, ScanLine, ClipboardList, LogOut, Users, Box } from 'lucide-react';
 import { SessionList } from './SessionList';
 import { useAuth } from '../services/AuthContext';
-import { useSync } from '../services/SyncContext';
+import { useSync, useSyncStatus } from '../services/SyncContext';
 import { can } from '../services/permissions';
 import { getCompanyName } from '../services/settings';
 import { QuickSyncModal } from './QuickSyncModal';
@@ -18,6 +18,7 @@ import { DownloadInvoiceTemplate } from './DownloadInvoiceTemplate';
 export const SessionsPage: React.FC = () => {
   const { user, logout: handleLogout } = useAuth();
   const sync = useSync();
+  const status = useSyncStatus();
   const { serverUrl, syncEnabled, syncConnected, lastSyncAt, pullNow, setServerUrl, toggleSync } = sync;
   const navigate = useNavigate();
   const [showSyncModal, setShowSyncModal] = useState(false);
@@ -250,9 +251,6 @@ export const SessionsPage: React.FC = () => {
           onLogout={() => handleLogout()}
           currentUser={user}
           serverUrl={serverUrl}
-          syncEnabled={syncEnabled}
-          syncConnected={syncConnected}
-          lastSyncAt={lastSyncAt}
           articleCount={articles.length}
           clientCount={clients.length}
           expediteurCount={expediteurs.length}
@@ -273,18 +271,12 @@ export const SessionsPage: React.FC = () => {
       {/* Modals */}
       {showSyncModal && (
         <QuickSyncModal
-          serverUrl={serverUrl}
-          syncEnabled={syncEnabled}
-          syncConnected={syncConnected}
           onSave={(url, enabled) => { setServerUrl(url); toggleSync(enabled); setShowSyncModal(false); }}
           onClose={() => setShowSyncModal(false)}
         />
       )}
       {showSettings && (
         <SettingsWindow
-          serverUrl={serverUrl}
-          syncEnabled={syncEnabled}
-          syncConnected={syncConnected}
           onSaveServer={setServerUrl}
           onToggleSync={toggleSync}
           onPullNow={pullNow}

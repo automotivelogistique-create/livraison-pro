@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { X, Check } from 'lucide-react';
 import { subscribeSSE, getServerUrl, isSyncEnabled } from '../services/sync';
 import { useAlertDialog } from './AlertDialog';
+import { validateColisData } from '../services/utils/validateColis';
 
 interface ManualAddModalProps {
   open: boolean;
@@ -76,11 +77,22 @@ export const ManualAddModal: React.FC<ManualAddModalProps> = ({ open, onClose, o
 
   const submit = () => {
     const quantity = parseInt(qty, 10);
-    if (!code.trim() || isNaN(quantity) || quantity <= 0) {
+    const codeValue = code.trim();
+    const orderValue = order.trim();
+    const paletteValue = palette.trim();
+    
+    if (!codeValue || isNaN(quantity) || quantity <= 0) {
       showAlert('Code câble et quantité (entière positive) obligatoires.');
       return;
     }
-    onSubmit(code.trim(), quantity, order.trim(), palette);
+    
+    // Validate palette if selected (not "Toutes" or empty)
+    if (palette && palette !== 'TOUTES' && !paletteValue) {
+      showAlert('Assignation de palette obligatoire.');
+      return;
+    }
+    
+    onSubmit(codeValue, quantity, orderValue, paletteValue);
     onClose();
   };
 

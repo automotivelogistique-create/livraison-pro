@@ -1,5 +1,4 @@
 import React, { useRef, useState, useEffect } from 'react';
-import * as XLSX from 'xlsx';
 import { X, Plus, Upload, Building2, Pencil, Trash2 } from 'lucide-react';
 import { Expediteur } from '../types';
 import { useAlertDialog } from './AlertDialog';
@@ -101,7 +100,8 @@ export const ExpediteurWindow: React.FC<ExpediteurWindowProps> = ({ expediteurs,
     if (!file) return;
 
     const reader = new FileReader();
-    reader.onload = (evt) => {
+    reader.onload = async (evt) => {
+      const XLSX = await import('xlsx');
       const bstr = evt.target?.result;
       if (!bstr) return;
       const wb = XLSX.read(bstr, { type: 'binary' });

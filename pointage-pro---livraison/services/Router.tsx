@@ -1,5 +1,5 @@
 // Router with AuthGuard and URL persistence
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, Suspense, lazy } from 'react';
 import { ReactNode } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate, Outlet } from 'react-router-dom';
 import { useAuth } from './AuthContext';
@@ -84,21 +84,28 @@ class ErrorBoundary extends React.Component<{ children: ReactNode }, ErrorBounda
   }
 }
 
-// Pages (toutes importées statiquement pour éviter React #321 avec Suspense/lazy)
-import LoginPage from '../components/LoginPage';
-import SessionsPage from '../components/SessionsPage';
-import SessionDetailPage from '../components/SessionDetailPage';
-import ScanPage from '../components/ScanPage';
-import SettingsPage from '../components/SettingsPage';
-import AppPage from '../App';
+// Pages (lazy loaded for code splitting)
+const LoginPage = lazy(() => import('../components/LoginPage'));
+const SessionsPage = lazy(() => import('../components/SessionsPage'));
+const SessionDetailPage = lazy(() => import('../components/SessionDetailPage'));
+const ScanPage = lazy(() => import('../components/ScanPage'));
+const SettingsPage = lazy(() => import('../components/SettingsPage'));
+const AppPage = lazy(() => import('../App'));
 
-// Export des pages directement (sans Suspense ni lazy)
-export const LoginPageWrapped = LoginPage;
-export const SessionsPageWrapped = SessionsPage;
-export const SessionDetailPageWrapped = SessionDetailPage;
-export const ScanPageWrapped = ScanPage;
-export const SettingsPageWrapped = SettingsPage;
-export const AppPageWrapped = AppPage;
+// Loading fallback for Suspense
+const PageLoader = () => (
+  <div className="min-h-screen bg-gradient-to-br from-indigo-600 to-violet-700 flex items-center justify-center">
+    <div className="w-12 h-12 border-4 border-indigo-200 border-t-transparent rounded-full animate-spin" />
+  </div>
+);
+
+// Wrapped pages with Suspense
+const LoginPageWrapped = () => <Suspense fallback={<PageLoader />}><LoginPage /></Suspense>;
+const SessionsPageWrapped = () => <Suspense fallback={<PageLoader />}><SessionsPage /></Suspense>;
+const SessionDetailPageWrapped = () => <Suspense fallback={<PageLoader />}><SessionDetailPage /></Suspense>;
+const ScanPageWrapped = () => <Suspense fallback={<PageLoader />}><ScanPage /></Suspense>;
+const SettingsPageWrapped = () => <Suspense fallback={<PageLoader />}><SettingsPage /></Suspense>;
+const AppPageWrapped = () => <Suspense fallback={<PageLoader />}><AppPage /></Suspense>;
 
 // Routes principales
 export const AppRoutes: React.FC = () => {

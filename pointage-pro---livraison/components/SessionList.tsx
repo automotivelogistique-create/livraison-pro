@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { Truck, ChevronRight, Activity, CheckCircle2, FileText, CalendarDays, Building2, Package, Users, Plus, Pencil, Trash2, Lock, Unlock, Server, Settings, Search, Save, FileDown, Wifi, WifiOff, Check, ListPlus, AlertTriangle, Boxes, ArrowLeft } from 'lucide-react';
+import { ChevronRight, Activity, CheckCircle2, FileText, CalendarDays, Building2, Package, Plus, Pencil, Trash2, Lock, Unlock, Search, ListPlus, AlertTriangle, Boxes, ArrowLeft } from 'lucide-react';
 import { DeliverySession, SessionStatus, Client, Expediteur, ColisGroupLine } from '../types';
 import { getSessionStatus, SESSION_STATUS_META } from '../services/deliverySessions';
 import { computeColisGroups } from '../services/colis';
@@ -19,9 +19,6 @@ interface SessionListProps {
   onLogout?: () => void;
   currentUser?: { displayName?: string; role?: string } | null;
   serverUrl?: string;
-  syncEnabled?: boolean;
-  syncConnected?: boolean;
-  lastSyncAt?: number | null;
   articleCount?: number;
   clientCount?: number;
   expediteurCount?: number;
@@ -147,7 +144,7 @@ const StatusBadge: React.FC<{ status: SessionStatus }> = ({ status }) => {
 export const SessionList: React.FC<SessionListProps> = ({
   sessions, onOpenSession, onOpenArticles, onOpenClients, onOpenExpediteurs, onOpenSyncModal,
   onOpenSettings, onLogout, currentUser,
-  serverUrl = '', syncEnabled = false, syncConnected = false, lastSyncAt = null,
+  serverUrl = '',
   articleCount = 0, clientCount = 0, expediteurCount = 0,
   clients = [], expediteurs = [],
   canEditSession = true, canDeleteSession = true,
@@ -165,15 +162,21 @@ export const SessionList: React.FC<SessionListProps> = ({
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [visibleCount, setVisibleCount] = useState(30); // Pagination: afficher 30 premières sessions
 
   const effectiveSessions = selectedIds.size > 0 ? sessions.filter(s => selectedIds.has(s.id)) : sessions;
+
+  // Pagination: limiter le nombre de sessions affichées
+  const displayedSessions = effectiveSessions.slice(0, visibleCount);
+  const hasMoreSessions = effectiveSessions.length > visibleCount;
+  const remainingSessions = effectiveSessions.length - visibleCount;
 
   // Analyses must be declared before stats (stats references analyses)
   const analyses = useMemo(() => {
     const map = new Map<string, ReturnType<typeof sessionAnalysis>>();
-    effectiveSessions.forEach(s => map.set(s.id, sessionAnalysis(s)));
+    displayedSessions.forEach(s => map.set(s.id, sessionAnalysis(s)));
     return map;
-  }, [effectiveSessions]);
+  }, [displayedSessions]);
 
   const stats = {
     total: effectiveSessions.length,
@@ -217,7 +220,7 @@ export const SessionList: React.FC<SessionListProps> = ({
   const q = search.trim().toLowerCase();
   const fromDate = dateFrom ? new Date(dateFrom + 'T00:00:00') : null;
   const toDate = dateTo ? new Date(dateTo + 'T23:59:59') : null;
-  const filtered = useMemo(() => effectiveSessions.filter(s => {
+  const filtered = useMemo(() => displayedSessions.filter(s => {
     if (statusFilter.size > 0) {
       const statuses = analyses.get(s.id)?.statuses || new Set<AnomalyKey>();
       let matched = false;
@@ -239,7 +242,7 @@ export const SessionList: React.FC<SessionListProps> = ({
       if (toDate && d > toDate) return false;
     }
     return true;
-  }), [effectiveSessions, statusFilter, search, q, analyses, fromDate, toDate]);
+  }), [displayedSessions, statusFilter, search, q, analyses, fromDate, toDate]);
 
   const toggleSelect = (id: string) => {
     setSelectedIds(prev => {
@@ -732,6 +735,22 @@ export const SessionList: React.FC<SessionListProps> = ({
             })
           )}
         </div>
+
+        {/* Load more button - Pagination native */}
+        {hasMoreSessions && (
+          <div className="text-center py-4">
+            <button
+              onClick={() => setVisibleCount(prev => prev + 30)}
+              className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-lg transition-colors flex items-center justify-center gap-2 mx-auto"
+              title="Charger 30 sessions supplémentaires"
+            >
+              <ListPlus size={16} />
+              Charger {Math.min(30, remainingSessions)} sessions supplémentaires
+              <span className="px-2 py-0.5 bg-white/20 rounded text-xs">{remainingSessions} restantes</span>
+            </button>
+          </div>
+        )}
+
       </main>
 
       {showForm && (

@@ -29,11 +29,22 @@ export type PaletteState = 'NON_SCANNE' | 'EN_COURS' | 'CLOTUREE';
 export interface DeliverySession {
   id: string;
   date: string;
-  client: string;
+  client: string; // Legacy: nom du client (compatibilité)
+  clientId?: string; // ID du client (snapshot)
+  clientName: string; // Nom du client (snapshot)
+  clientAddress?: string; // Adresse client (snapshot)
+  clientCity?: string; // Ville client (snapshot)
+  clientPhone?: string; // Téléphone client (snapshot)
+  clientEmail?: string; // Email client (snapshot)
   invoiceNumber?: string;
   paletteId?: string;
   paletteCount?: number; // nombre de palettes définies pour la session
-  expediteurId?: string;
+  expediteurId?: string; // ID de l'expéditeur (snapshot)
+  expediteurName?: string; // Nom de l'expéditeur (snapshot)
+  expediteurAddress?: string; // Adresse expéditeur (snapshot)
+  expediteurCity?: string; // Ville expéditeur (snapshot)
+  expediteurPhone?: string; // Téléphone expéditeur (snapshot)
+  expediteurEmail?: string; // Email expéditeur (snapshot)
   prepareBy?: string;
   closed?: boolean;
   lastScanAt?: number; // timestamp dernier scan dans cette session
