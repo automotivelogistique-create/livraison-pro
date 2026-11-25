@@ -5,6 +5,21 @@ import { getArticleByCode } from '../services/articles';
 import { useAlertDialog } from './AlertDialog';
 import { validateColisData } from '../services/utils/validateColis';
 
+/**
+ * Normalizes a palette ID to the standard "PAL-NNN" format.
+ * Handles raw scanner output like "P002", "002", "PAL-2" etc.
+ */
+const normalizePaletteId = (id: string): string => {
+  if (!id) return '';
+  const trimmed = id.trim();
+  // Already normalized? Verify it's valid PAL-NNN
+  if (/^PAL-\d{3}$/.test(trimmed)) return trimmed;
+  // Strip non-digit characters, take last 3 digits if available
+  const digits = trimmed.replace(/[^0-9]/g, '');
+  if (digits.length >= 3) return `PAL-${digits.slice(-3)}`;
+  return `PAL-${digits.padStart(3, '0')}`;
+};
+
 interface Props {
   data: ReconciliationStatus[];
   articles: Article[];
@@ -83,16 +98,41 @@ interface ColisEditorProps {
   orderNumber?: string;
   locked?: boolean;
   hasScan?: boolean;
+  scannedItems?: ScannedItem[];
   onSave: (lines: ColisGroupLine[], removedIds?: string[]) => void;
   onClose: () => void;
 }
 
-const ColisEditor: React.FC<ColisEditorProps> = ({ lines, palettes, cableCode, orderNumber, locked = false, hasScan = false, onSave, onClose }) => {
+const ColisEditor: React.FC<ColisEditorProps> = ({ lines, palettes, cableCode, orderNumber, locked = false, hasScan = false, scannedItems = [], onSave, onClose }) => {
   const { showAlert } = useAlertDialog();
   const [removedIds, setRemovedIds] = useState<string[]>([]);
-  const [draft, setDraft] = useState<ColisGroupLine[]>(() =>
-    lines.length > 0 ? lines.map(l => ({ ...l, palette: l.palette || '' })) : (hasScan ? [{ id: `cl-${Date.now()}`, qtyPerColis: 1, nbColis: 1, palette: '' }] : [{ id: `cl-${Date.now()}`, qtyPerColis: 0, nbColis: 0, palette: '' }])
-  );
+  const [draft, setDraft] = useState<ColisGroupLine[]>(() => {
+    // Si plusieurs lignes existent, les utiliser telles quelles
+    if (lines.length > 1) {
+      return lines.map(l => ({ ...l, palette: l.palette || '' }));
+    }
+    // Si une seule ligne ou aucune, vérifier s'il y a plusieurs palettes distinctes dans scannedItems
+    const palettesSet = new Set<string>();
+    if (lines.length === 1 && lines[0].palette) {
+      palettesSet.add((lines[0].palette || '').trim());
+    }
+    (scannedItems || []).forEach(s => {
+      if (s.paletteId) palettesSet.add(normalizePaletteId(s.paletteId));
+    });
+    if (palettesSet.size > 1) {
+      return Array.from(palettesSet).map((palette, idx) => ({
+        id: `cl-${Date.now()}-${idx}`,
+        qtyPerColis: lines.length === 1 ? lines[0].qtyPerColis : 1,
+        nbColis: lines.length === 1 ? lines[0].nbColis : 1,
+        palette,
+      }));
+    }
+    // Sinon, utiliser les lignes existantes ou la valeur par défaut
+    if (lines.length > 0) {
+      return lines.map(l => ({ ...l, palette: l.palette || '' }));
+    }
+    return hasScan ? [{ id: `cl-${Date.now()}`, qtyPerColis: 1, nbColis: 1, palette: '' }] : [{ id: `cl-${Date.now()}`, qtyPerColis: 0, nbColis: 0, palette: '' }];
+  });
 
   const update = (idx: number, patch: Partial<ColisGroupLine>) => {
     setDraft(prev => prev.map((l, i) => (i === idx ? { ...l, ...patch } : l)));
@@ -128,7 +168,11 @@ const ColisEditor: React.FC<ColisEditorProps> = ({ lines, palettes, cableCode, o
     onClose();
   };
 
-  const paletteOptionsAll = Array.from(new Set([...palettes, ...draft.map(l => (l.palette || '').trim()).filter(Boolean)]));
+  const paletteOptionsAll = Array.from(new Set([
+    ...palettes,
+    ...draft.map(l => (l.palette || '').trim()).filter(Boolean),
+    ...(scannedItems || []).map(s => normalizePaletteId(s.paletteId ?? '')).filter(Boolean)
+  ]));
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-3 md:p-4 pt-[calc(env(safe-area-inset-top)+1rem)] pb-[calc(env(safe-area-inset-bottom)+1rem)]">
@@ -246,28 +290,45 @@ export const ReconciliationTable: React.FC<Props> = ({ data, articles, colisMap,
   const [editorKey, setEditorKey] = useState<string | null>(null);
 
   const readOnly = locked || !canEdit;
-  const allPalettes = useMemo(() => Array.from(new Set(scannedItems.map(s => s.paletteId).filter(Boolean))), [scannedItems]);
 
-const groupsFor = (key: string): ColisGroupLine[] => colisMap[key] ?? colisByRow[key] ?? [];
+  const allPalettes = useMemo(() => Array.from(new Set(scannedItems.map(s => normalizePaletteId(s.paletteId ?? '')).filter(Boolean))), [scannedItems]);
+
+const groupsFor = (key: string): ColisGroupLine[] => {
+    // Grouper les scans par (palette, quantité) pour cet article/ordre
+    const scansByPalQty = new Map<string, { qtyPerColis: number; nbColis: number; palette: string }>();
+    scannedItems?.forEach(s => {
+        if (`${s.cableCode}-${s.orderNumber}` !== key) return;
+        if (activePalette && s.paletteId && s.paletteId !== activePalette) return;
+        const mapKey = `${s.paletteId || 'no-palette'}|${s.quantity}`;
+        const existing = scansByPalQty.get(mapKey);
+        if (existing) {
+            existing.nbColis += 1;
+        } else {
+            scansByPalQty.set(mapKey, {
+                qtyPerColis: s.quantity,
+                nbColis: 1,
+                palette: s.paletteId || '',
+            });
+        }
+    });
+    const fromScans = Array.from(scansByPalQty.entries()).map(([_, v]) => ({
+        id: `scan-${v.palette}-${v.qtyPerColis}`,
+        qtyPerColis: v.qtyPerColis,
+        nbColis: v.nbColis,
+        palette: v.palette,
+    }));
+    // Colis manuels ajoutés via ColisEditor pour cet article sur cette palette
+    const fromManual = (colisMap[key] || []).filter(l => !activePalette || l.palette === activePalette || !l.palette);
+    // Fusionner scans et colis manuels sans double-compter
+    return [...fromScans, ...fromManual];
+  };
   const nbColisFor = (key: string): number => {
-    const manual = groupsFor(key).reduce((acc, g) => acc + g.nbColis, 0);
-    if (manual > 0) return manual;
-    const scanned = scannedItems
-      .filter(s => `${s.cableCode}-${s.orderNumber}` === key)
-      .reduce((acc, s) => acc + s.quantity, 0);
-    return scanned > 0 ? scanned : 0;
+    return groupsFor(key).reduce((acc, g) => acc + g.nbColis, 0);
   };
   const colisQtyFor = (key: string): number => groupsFor(key).reduce((acc, g) => acc + g.nbColis * g.qtyPerColis, 0);
 
   const effectiveScannedFor = (row: ReconciliationStatus): number => {
-    const key = rowKey(row);
-    const cq = colisQtyFor(key);
-    if (cq > 0) return cq;
-    // Use live scannedItems data instead of stale row.scannedQuantity
-    const liveScanned = scannedItems
-      .filter(s => `${s.cableCode}-${s.orderNumber}` === key)
-      .reduce((acc, s) => acc + s.quantity, 0);
-    return liveScanned;
+    return colisQtyFor(rowKey(row));
   };
   const effectiveDiffFor = (row: ReconciliationStatus): number => effectiveScannedFor(row) - row.item.expectedQuantity;
   const effectiveStatusFor = (row: ReconciliationStatus): ReconciliationStatus['status'] => {
@@ -281,8 +342,8 @@ const groupsFor = (key: string): ColisGroupLine[] => colisMap[key] ?? colisByRow
 
   const palettesFor = (key: string): string[] => {
     const set = new Set<string>();
-    scannedItems.forEach(s => { if (scanKey(s) === key && s.paletteId) set.add(s.paletteId); });
-    (colisMap[key] || []).forEach(l => { if (l.palette) set.add(l.palette); });
+    scannedItems.forEach(s => { if (scanKey(s) === key && s.paletteId) set.add(normalizePaletteId(s.paletteId)); });
+    (colisMap[key] || []).forEach(l => { if (l.palette) set.add(normalizePaletteId(l.palette)); });
     return Array.from(set);
   };
   const paletteForQty = (key: string, qty: number): string => {
@@ -311,8 +372,8 @@ const groupsFor = (key: string): ColisGroupLine[] => colisMap[key] ?? colisByRow
     if (statusFilter.size > 0 && !statusFilter.has(d.status)) return false;
     if (paletteFilter !== 'ALL') {
       const key = rowKey(d);
-      const hasScan = scannedItems.some(s => scanKey(s) === key && s.paletteId === paletteFilter);
-      const hasColis = (colisMap[key] || []).some(l => l.palette === paletteFilter);
+      const hasScan = scannedItems.some(s => scanKey(s) === key && normalizePaletteId(s.paletteId ?? '') === normalizePaletteId(paletteFilter));
+      const hasColis = (colisMap[key] || []).some(l => normalizePaletteId(l.palette ?? '') === normalizePaletteId(paletteFilter));
       if (!hasScan && !hasColis) return false;
     }
     if (q) {
@@ -905,9 +966,11 @@ Aucune donnée pour ce filtre.
         // Merge standard palette names with all palettes actually used for this article's scans
         const editorPalettes = (() => {
           if (!paletteOptions || paletteOptions.length === 0) return allPalettes;
-          const merged = new Set<string>([...rowPalettes, ...paletteOptions]);
+          const merged = new Set<string>([...rowPalettes, ...paletteOptions.map(normalizePaletteId)]);
           return Array.from(merged).sort();
         })();
+        // Filter scannedItems for this article only
+        const rowScannedItems = scannedItems.filter(s => scanKey(s) === editorKey && (!activePalette || s.paletteId === activePalette || !s.paletteId));
         return (
         <ColisEditor
           key={editorKey}
@@ -915,12 +978,9 @@ Aucune donnée pour ce filtre.
           locked={rowLocked}
           cableCode={data.find(r => rowKey(r) === editorKey)?.item.cableCode}
           orderNumber={data.find(r => rowKey(r) === editorKey)?.item.orderNumber}
-          lines={(editorKey in colisMap ? colisMap[editorKey] : colisByRow[editorKey] ?? []).map((l, idx) => ({
-            ...l,
-            id: l.id ?? `cl-${editorKey}-${idx}`,
-            palette: l.palette ?? paletteForQty(editorKey, l.qtyPerColis),
-          }))}
+          lines={groupsFor(editorKey)}
           palettes={editorPalettes}
+          scannedItems={rowScannedItems}
           onSave={(lines, removedIds) => {
             onUpdateColis?.(editorKey, lines);
             if (removedIds && removedIds.length > 0) {
